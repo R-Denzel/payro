@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { costPerBaseUnit, formatCost, formatQty, settlementLabel, toBaseQty } from "./hospitality";
+import {
+  costPerBaseUnit,
+  formatCost,
+  formatQty,
+  paymentStatusLabel,
+  settlementLabel,
+  toBaseQty,
+} from "./hospitality";
 
 describe("hospitality helpers", () => {
   it("converts typed quantities to base units", () => {
@@ -33,5 +40,14 @@ describe("hospitality helpers", () => {
     expect(settlementLabel(400, 1000)).toBe("Partly paid");
     expect(settlementLabel(1000, 1000)).toBe("Paid in full");
     expect(settlementLabel(0, 0)).toBe("No amount");
+  });
+});
+
+describe("paymentStatusLabel", () => {
+  it("never calls a pending M-Pesa prompt paid", () => {
+    expect(paymentStatusLabel("mpesa", "pending")).toBe("Waiting for the guest to approve");
+    expect(paymentStatusLabel("mpesa", "confirmed")).toBe("Confirmed by M-Pesa");
+    expect(paymentStatusLabel("mpesa", "failed")).toBe("Not paid (cancelled or failed)");
+    expect(paymentStatusLabel("cash", "confirmed")).toBe("Received");
   });
 });

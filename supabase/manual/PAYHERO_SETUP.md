@@ -41,3 +41,21 @@ The initiate function requires a signed-in user and verifies that the share belo
 ## Current payment limits
 
 PayHero's M-Pesa STK Push endpoint expects integer KES amounts. Restaurant bill totals must therefore be whole shillings; when an equal split does not divide evenly, a few guests receive a one-shilling difference so every share remains payable.
+
+## Payro Hospitality bills
+
+Hospitality bills use the same PayHero account, secrets and callback. Their external references start with `PAYRO-HB-`, and the callback sends those to `complete_bill_mpesa_payment` instead of the split-bill flow.
+
+1. Apply `supabase/migrations/20261105000000_hospitality_mpesa.sql` (after the other hospitality migrations).
+2. After PayHero verifies the outlet's Till or Paybill, set its channel (service role / SQL editor only):
+
+```sql
+update public.outlets set payhero_channel_id = 133 where id = '00000000-0000-0000-0000-000000000000';
+```
+
+3. Deploy the new function and redeploy the callback:
+
+```sh
+supabase functions deploy payhero-bill-initiate
+supabase functions deploy payhero-callback
+```
