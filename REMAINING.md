@@ -1,96 +1,100 @@
-# Payro — Remaining Work to Implement
+# Payro: remaining work
 
-Status: the current project is a **high-fidelity clickable UI prototype** (15 screens,
-full design system, navigation wired). All data shown is static mock data. Below is
-what remains to turn it into a production product.
+Last updated: 2026-12-03, against `main` at `9125743`.
 
-## 1. Backend foundation
-- Set up a Postgres database (Supabase, AWS RDS, or self-hosted) with auth and storage.
-- Tables: `profiles`, `groups`, `group_members`, `expenses`, `expense_splits`,
-  `transactions`, `wallets`, `notifications`, `receipts`, `user_roles`.
-- Row Level Security on every table (member-scoped reads/writes), plus explicit
-  GRANTs for `authenticated` / `service_role`.
-- Roles stored in a separate `user_roles` table with a `has_role()` security-definer
-  function — never on `profiles`.
+This replaces the earlier list, which described Payro as a clickable prototype with mock data. That is no longer true: the consumer app and the restaurant portal read and write Supabase, M-Pesa runs through PayHero, and the database layer for **Payro Hospitality** (phases 1 to 4) is built and tested in memory. What follows is what is left, the decisions that block parts of it, and the order we suggest.
 
-## 2. Authentication (currently mock)
-- Real phone-number auth: OTP send/verify, resend cooldown, rate limiting.
-- Session persistence + protected route gate (redirect unauthenticated to `/auth`).
-- Profile creation on first sign-in (name, avatar upload, country, currency).
-- Optional biometric unlock / app PIN.
+For background read `AGENTS.md`, `supabase/HOSPITALITY.md` and `supabase/manual/PAYHERO_SETUP.md`.
 
-## 3. Mobile Money integrations (no live payment rails yet)
-- M-Pesa (Daraja STK Push), Airtel Money, MTN MoMo collections + disbursements.
-- Payment intent records, idempotency keys, webhook endpoints under
-  `/api/public/*` with signature verification.
-- Async status polling and reconciliation of pending → success/failed states.
-- Fees, FX, currency handling per market; minimum/maximum limits.
-- Sandbox vs production credential switching.
+## Where things stand
 
-## 4. Wallet & ledger
-- Double-entry ledger so balances are derived, never edited directly.
-- Top-up, withdraw, internal transfer flows with real balance checks.
-- Transaction statements + export (CSV/PDF).
+| Area | State |
+|---|---|
+| Consumer app (groups, expenses, splits, payments, requests, notifications, receipt scan) | Wired to Supabase through `src/lib/data.ts`. M-Pesa via PayHero edge functions. Receipt scanning via Anthropic (`src/lib/receipt-scan.server.ts`). |
+| Restaurant portal (`/restaurant/*`) | Working, but part of its schema lives only in `supabase/manual/*.sql` (see schema drift below). |
+| Hospitality database (phases 1 to 4) | Four additive migrations `20261101…` to `20261104…`. 48 SQL tests pass in PGlite (`npm run test:db`). **Never applied to a real Supabase project.** |
+| Hospitality app (`/hospitality/*`, QR page `/g/:token`) | Pages built and smoke-loaded against a stub server only. Forms not click-tested end to end with real data. |
+| Hospitality payments | Staff can record cash, card or other. **No PayHero / M-Pesa hook yet.** |
+| Billing (plans per outlet) | Plan choice is recorded per outlet. No charging or invoicing exists. |
 
-## 5. Groups & expense splitting logic
-- Create/join group via invite link or QR, member roles (admin/member).
-- Split modes: equal, exact amounts, percentage, shares — with validation that
-  splits sum to the total.
-- Debt simplification algorithm ("who owes whom", minimal transfer set).
-- Settle-up flow that creates a real payment and closes balances.
-- Recurring / scheduled expenses.
+## Open decisions (waiting on Dee)
 
-## 6. AI receipt scanning (UI only today)
-- Camera capture + upload to storage.
-- OCR / vision model via third-party service (Claude AI, Google Vision, AWS Textract) to extract merchant, date, total,
-  line items, tax.
-- Review-and-correct screen before commit; confidence indicators.
-- Auto-categorisation of expenses and merchant memory.
+These need an answer before the related work can start. Nothing below assumes an answer.
 
-## 7. Requests, notifications & realtime
-- Money requests: create, accept, decline, remind, expire.
-- Push notifications (FCM/APNs) + in-app notification persistence and read state.
-- Realtime subscriptions so group balances and activity update live.
+1. **Moving `restaurants` into outlets.**
+   Today the link is additive and reversible (`adopt_legacy_restaurant` / `unlink_legacy_restaurant`); legacy tables are untouched.
+   Options: keep both side by side for now and adopt restaurants one at a time; or plan a full data migration of `restaurants`, `restaurant_members` and restaurant sessions into organisations, outlets and hospitality bills, then retire the old portal.
+   Blocks: retiring `/restaurant/*`, and any work that assumes a single source of truth for restaurant data.
 
-## 8. Analytics
-- Replace mock charts with real aggregates (spend by category, month over month,
-  group contribution, cash-flow).
-- Server-side aggregation with date-range filters and caching.
+2. **Where Payro POS lives.**
+   Options: same repo (shares types, migrations and helpers directly; one deploy); or a separate repo built on shared APIs (cleaner boundary, needs a stable API contract and versioning first).
+   Blocks: Phase 5 (POS).
 
-## 9. QR
-- Real QR generation encoding a signed payment/join payload.
-- Camera-based QR scanning with payload validation and expiry.
+3. **When hotels get folios and room references.**
+   Options: in the first hospitality release alongside restaurants; or after restaurants are live on real data.
+   Hotel plans (Essential / Professional / Enterprise) already exist in the schema; folios, room charges and room-number references on bills do not.
+   Blocks: any hotel-specific schema or UI.
 
-## 10. Security & compliance
-- KYC tiers and document upload for higher limits.
-- AML screening hooks, transaction velocity limits, fraud rules.
-- Audit log of sensitive actions; PII minimisation and encryption at rest.
-- Secrets stored as backend secrets, never in client code.
-- Data retention and consent/privacy policy screens.
+Settled and not up for change: **payments honesty**. Never fake payment confirmation, stock consumption or profit. Unfinished features show as "not operational" (`NotOperational` in `src/components/hospitality/ui.tsx`). Unknown cost shows as "Cost unknown", never zero. "Contribution after ingredient costs" is not net profit.
 
-## 11. Product polish
-- Loading skeletons, empty states, error states and retry for every data screen.
-- Offline handling and optimistic updates.
-- Form validation with inline errors (Zod).
-- Accessibility pass: focus order, contrast, touch targets, screen-reader labels.
-- Localisation (EN/FR/SW), currency and date formatting per locale.
-- Dark mode tokens verification across all screens.
+## Remaining work, in suggested order
 
-## 12. Engineering & release
-- Unit tests for split/settlement math; integration tests for payment webhooks.
-- E2E tests for auth → create group → add expense → settle.
-- Error monitoring and analytics events.
-- CI, staging environment, seeded demo data.
-- Native shell (Capacitor/Expo wrapper) if app-store distribution is required,
-  plus app icons, splash assets and store listings.
+### 1. Staging rollout of the hospitality migrations
+- Create or pick a **staging** Supabase project (never the real one that `.env.local` points at).
+- Apply all migrations in order; fix anything real Postgres rejects that PGlite accepted.
+- Generate Supabase types and replace hand-written types where they differ.
+- Click-test the Hospitality UI end to end with real data: outlets, guests, table sessions, bills and allocations, POs and goods received, stock counts and wastage, recipes and costing, Morning Briefing.
+- Re-check `/groups/:id` against real data (it was only checked against an empty stub, which crashed).
+- Ask before applying anything to production.
 
-## Suggested build order
-1. Cloud + schema + RLS
-2. Real auth and profiles
-3. Groups + expenses + split math
-4. Wallet ledger
-5. One Mobile Money provider end to end (M-Pesa), then the others
-6. AI receipt scanning
-7. Notifications + realtime
-8. Analytics from real data
-9. KYC/compliance, tests, release hardening
+### 2. Schema drift
+- `supabase/manual/*.sql` (restaurant sessions, invites, PayHero tables and RPCs) were applied by hand and are not in `migrations/`. A fresh database built from `migrations/` lacks them.
+- Compare them with `20261021…` and `20261022…`, which may overlap, then fold what is missing into new idempotent migrations.
+- Add PGlite tests covering the folded-in objects.
+
+### 3. Legacy restaurant migration
+- Depends on **decision 1**.
+- Whatever the choice, it must be reversible on staging first and covered by SQL tests.
+
+### 4. M-Pesa for hospitality bills
+- Call PayHero from hospitality bills and confirm through `confirm_bill_payment` from the PayHero callback (service role only).
+- Idempotent callback handling; pending, success and failed states shown honestly; refunds stay separate from payments.
+- Until this lands, M-Pesa stays "not operational" in hospitality.
+
+### 5. Hotels: folios and room references
+- Depends on **decision 3**. Timing either alongside step 1 to 4 or after restaurants are live.
+
+### 6. Phase 5: Payro POS
+- Depends on **decision 2**. Out of scope until Dee says go.
+
+### 7. Phase 6: Payro Connect
+- Integration events that are idempotent and auditable (reuse `audit_log` and idempotency keys). Out of scope until Dee says go.
+
+### 8. Phase 7: billing and invoicing
+- Charge per outlet; Connect billed per business. Invoices, payment of subscriptions, plan changes and limits. Out of scope until Dee says go.
+
+### 9. Consumer app hardening (carried over from the old list, not yet audited against the current code)
+- Debt simplification and settle-up that creates real payments.
+- Airtel Money / MTN MoMo after M-Pesa is solid.
+- Realtime updates and push notifications.
+- KYC tiers, velocity limits, fraud rules.
+- Loading, empty and error states; accessibility; EN/SW/FR localisation.
+- E2E tests (auth to group to expense to settle), error monitoring, CI and a staging environment.
+
+## Before calling anything done
+
+Run and report plainly what passed and what was not checked:
+
+```
+npm run test:db
+npx vitest run
+npx tsc --noEmit -p .
+npx eslint
+npx vite build
+```
+
+## Working notes
+- `src/routeTree.gen.ts` is generated by `vite build` / `dev`. On merge conflicts take either side, then rebuild.
+- Run `npx eslint --fix` last; it and the Prettier CLI disagree slightly.
+- On Windows shells, backslashes in regexes passed through bash/node get eaten. Edit SQL and regex with an editor and run `npm run test:db`.
+- Design reference: Stitch project (dark green sidebar, cream canvas, emerald accent): https://stitch.google.com/projects/13479095826894318095
