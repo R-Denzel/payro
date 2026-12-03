@@ -45,6 +45,24 @@ Deno.serve(async (req) => {
     && Number(response.ResultCode) === 0
     && payload.status === true;
 
+  // Payro Hospitality bills (references start with PAYRO-HB-) are confirmed by their own function.
+  if (externalReference.startsWith("PAYRO-HB-")) {
+    const amount = Number(response?.Amount);
+    const { data: applied, error } = await admin.rpc("complete_bill_mpesa_payment", {
+      _external_reference: externalReference,
+      _ok: successful,
+      _amount_cents: successful && Number.isFinite(amount) ? Math.round(amount * 100) : null,
+      _receipt: successful ? response?.MpesaReceiptNumber ?? null : null,
+      _checkout_request_id: response?.CheckoutRequestID ?? null,
+    });
+    if (error) {
+      console.error("Could not complete hospitality M-Pesa payment", error.message);
+      return new Response("Payment confirmation could not be saved", { status: 500 });
+    }
+    if (!applied) return new Response("Payment reference, amount or receipt did not match", { status: 409 });
+    return new Response(successful ? "Payment confirmed" : "Callback received", { status: 200 });
+  }
+
   if (!successful) {
     const isCancelled = response?.Status?.toLowerCase() === "cancelled"
       || response?.Status?.toLowerCase() === "canceled";

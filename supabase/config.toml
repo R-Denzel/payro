@@ -417,5 +417,8 @@ enabled = true
 [functions.payhero-initiate]
 verify_jwt = true
 
+[functions.payhero-bill-initiate]
+verify_jwt = true
+
 [functions.payhero-callback]
 verify_jwt = false

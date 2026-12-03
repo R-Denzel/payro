@@ -73,12 +73,15 @@ export default async ({ db, t, assert }) => {
 
   await t("M-Pesa payment stays pending; only the service role can confirm", async () => {
     const alloc = (await db.query("select id from public.bill_allocations where bill_id=$1 and session_guest_id=$2", [bill, g1])).rows[0].id;
-    const pid = (await q(owner, "select public.record_bill_payment($1,'mpesa',400000,'key-mpesa-001',$2,'QWE123') id", [bill, alloc])).rows[0].id;
+    await db.query("update public.outlets set payhero_channel_id = 4242 where id=$1", [outlet]);
+    const r = (await q(owner, "select public.request_bill_mpesa($1,400000,'key-mpesa-001',$2,'0712345678') r", [bill, alloc])).rows[0].r;
+    const pid = r.payment_id;
     assert.equal((await db.query("select status from public.bill_payments where id=$1", [pid])).rows[0].status, "pending");
     assert.equal(Number((await db.query("select paid_cents from public.bill_settlement where bill_id=$1", [bill])).rows[0].paid_cents), 0);
     await assert.rejects(q(owner, "select public.confirm_bill_payment($1,true)", [pid]), /permission denied/);
+    await assert.rejects(q(owner, "select public.complete_bill_mpesa_payment($1,true,400000,'QWE123')", [r.external_reference]), /permission denied/);
     await db.exec("set role service_role; select set_config('request.jwt.role','service_role',false)");
-    await db.query("select public.confirm_bill_payment($1,true,'QWE123')", [pid]);
+    await db.query("select public.complete_bill_mpesa_payment($1,true,400000,'QWE123')", [r.external_reference]);
     await db.exec("reset role; select set_config('request.jwt.role','',false)");
     assert.equal(Number((await db.query("select paid_cents from public.allocation_settlement where allocation_id=$1", [alloc])).rows[0].paid_cents), 400000);
   });

@@ -57,6 +57,8 @@ export type Outlet = {
   name: string;
   kind: string;
   legacy_restaurant_id: string | null;
+  /** Set by Payro once the outlet's Till/Paybill is verified with PayHero. Null = no M-Pesa prompts. */
+  payhero_channel_id: number | null;
 };
 export type Role = "owner" | "manager" | "finance" | "procurement" | "chef" | "staff" | "viewer";
 export type Membership = { org_id: string; role: Role; outlet_id: string | null };
@@ -88,7 +90,10 @@ export function useWorkspace() {
       const c = sb();
       const [{ data: u }, outlets, members] = await Promise.all([
         c.auth.getUser(),
-        c.from("outlets").select("id,org_id,name,kind,legacy_restaurant_id").order("name"),
+        c
+          .from("outlets")
+          .select("id,org_id,name,kind,legacy_restaurant_id,payhero_channel_id")
+          .order("name"),
         c.from("org_members").select("org_id,role,outlet_id"),
       ]);
       return {
@@ -148,6 +153,44 @@ export function useWrite() {
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["hosp"] }),
   });
+}
+
+/** Ask PayHero to send an M-Pesa prompt for a bill. The payment stays pending until M-Pesa confirms it. */
+export function useSendMpesaPrompt() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: {
+      billId: string;
+      allocationId: string | null;
+      amountCents: number;
+      phoneNumber: string;
+      idempotencyKey: string;
+    }) => {
+      const { data, error } = await sb().functions.invoke("payhero-bill-initiate", { body: input });
+      if (error) {
+        let detail = error.message;
+        const ctx = (error as { context?: unknown }).context;
+        if (ctx instanceof Response) {
+          const payload = await ctx
+            .clone()
+            .json()
+            .catch(() => null);
+          if (payload?.error) detail = String(payload.error);
+        }
+        throw new Error(detail || "Could not send the M-Pesa prompt.");
+      }
+      if (!data?.paymentId) throw new Error("PayHero did not return a payment request.");
+      return data as { paymentId: string; status: string };
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: ["hosp"] }),
+  });
+}
+
+/** Plain-English status for a bill payment row. */
+export function paymentStatusLabel(method: string, status: string): string {
+  if (status === "confirmed") return method === "mpesa" ? "Confirmed by M-Pesa" : "Received";
+  if (status === "failed") return method === "mpesa" ? "Not paid (cancelled or failed)" : "Failed";
+  return method === "mpesa" ? "Waiting for the guest to approve" : "Pending";
 }
 
 export function newKey(prefix = "k") {

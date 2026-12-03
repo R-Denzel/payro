@@ -1,4 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import QRCode from "qrcode";
 import { useOutlet } from "@/components/hospitality/Shell";
@@ -16,12 +17,20 @@ import {
   td,
 } from "@/components/hospitality/ui";
 import { formatMoney, parseMoney } from "@/lib/money";
-import { newKey, settlementLabel, useRows, useRpc } from "@/lib/hospitality";
+import { toMsisdn } from "@/lib/mpesa";
+import {
+  newKey,
+  paymentStatusLabel,
+  settlementLabel,
+  useRows,
+  useRpc,
+  useSendMpesaPrompt,
+} from "@/lib/hospitality";
 
 export const Route = createFileRoute("/hospitality/sessions/$id")({ component: SessionPage });
 
 type Session = { id: string; table_label: string | null; status: string; join_token: string };
-type Guest = { id: string; display_name: string; joined_via: string };
+type Guest = { id: string; display_name: string; joined_via: string; phone: string | null };
 type Bill = {
   id: string;
   status: string;
@@ -48,6 +57,7 @@ type Payment = {
   amount_cents: number;
   allocation_id: string | null;
   created_at: string;
+  provider_ref: string | null;
 };
 
 function SessionPage() {
@@ -59,7 +69,7 @@ function SessionPage() {
   const guests = useRows<Guest>(["sguests", id], (c) =>
     c
       .from("session_guests")
-      .select("id,display_name,joined_via")
+      .select("id,display_name,joined_via,phone")
       .eq("session_id", id)
       .order("joined_at"),
   );
@@ -378,10 +388,18 @@ function BillCard({
   const pays = useRows<Payment>(["spays", bill.id], (c) =>
     c
       .from("bill_payments")
-      .select("id,method,status,amount_cents,allocation_id,created_at")
+      .select("id,method,status,amount_cents,allocation_id,created_at,provider_ref")
       .eq("bill_id", bill.id)
       .order("created_at"),
   );
+  // While a guest is approving an M-Pesa prompt, refresh until the callback confirms or fails it.
+  const waiting = pays.data?.some((p) => p.method === "mpesa" && p.status === "pending") ?? false;
+  const qc = useQueryClient();
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = window.setInterval(() => qc.invalidateQueries({ queryKey: ["hosp"] }), 4000);
+    return () => window.clearInterval(timer);
+  }, [waiting, qc]);
   const allocate = useRpc("allocate_bill");
   const claim = useRpc("guest_claim_lines");
   const voidBill = useRpc("void_bill");
@@ -553,6 +571,8 @@ function BillCard({
         bill={bill}
         allocs={allocs.data ?? []}
         pays={pays.data ?? []}
+        guests={guests}
+        outstanding={Number(settle.data?.[0]?.outstanding_cents ?? bill.total_cents)}
         nameOf={nameOf}
         canStaff={canStaff}
       />
@@ -573,27 +593,42 @@ function Payments({
   bill,
   allocs,
   pays,
+  guests,
+  outstanding,
   nameOf,
   canStaff,
 }: {
   bill: Bill;
   allocs: Alloc[];
   pays: Payment[];
+  guests: Guest[];
+  outstanding: number;
   nameOf: (g: string) => string;
   canStaff: boolean;
 }) {
-  const { can } = useOutlet();
+  const { can, outlet } = useOutlet();
   const rec = useRpc("record_bill_payment");
   const refund = useRpc("refund_bill_payment");
   const [f, setF] = useState({ method: "cash", amount: "", alloc: "", key: newKey("pay") });
   return (
     <section className={`${card} space-y-3`}>
       <h2 className="font-semibold">Payments</h2>
-      <NotOperational title="M-Pesa for hospitality bills">
-        M-Pesa confirmation is not connected to these bills yet. Only payments staff have received
-        (cash, card machine or other) can be recorded, and they count as paid as soon as you save
-        them.
-      </NotOperational>
+      {canStaff &&
+        bill.status === "open" &&
+        (outlet.payhero_channel_id ? (
+          <MpesaPrompt
+            bill={bill}
+            allocs={allocs}
+            guests={guests}
+            outstanding={outstanding}
+            nameOf={nameOf}
+          />
+        ) : (
+          <NotOperational title="M-Pesa for this outlet">
+            Payro has not connected this outlet's Till or Paybill to M-Pesa yet, so M-Pesa prompts
+            cannot be sent. Record payments you have received below.
+          </NotOperational>
+        ))}
       {canStaff && bill.status === "open" && (
         <div className="flex flex-wrap items-end gap-3">
           <Field label="Method">
@@ -657,7 +692,7 @@ function Payments({
               )
             }
           >
-            Record payment
+            Record cash/card payment
           </button>
         </div>
       )}
@@ -669,9 +704,14 @@ function Payments({
           {pays.map((p) => (
             <tr key={p.id}>
               <td className={td}>{new Date(p.created_at).toLocaleString("en-KE")}</td>
-              <td className={td}>{p.method}</td>
+              <td className={td}>{METHOD_LABEL[p.method] ?? p.method}</td>
               <td className={td}>{formatMoney(Number(p.amount_cents))}</td>
-              <td className={td}>{p.status}</td>
+              <td className={td}>
+                {paymentStatusLabel(p.method, p.status)}
+                {p.method === "mpesa" && p.provider_ref && (
+                  <span className="block text-xs text-slate-500">Receipt {p.provider_ref}</span>
+                )}
+              </td>
               <td className={td}>
                 {p.status === "confirmed" && can("owner", "manager", "finance") && (
                   <button
@@ -700,5 +740,121 @@ function Payments({
         </Table>
       )}
     </section>
+  );
+}
+
+const METHOD_LABEL: Record<string, string> = {
+  cash: "Cash",
+  card: "Card machine",
+  mpesa: "M-Pesa",
+  other: "Other",
+};
+
+/** Staff send an M-Pesa prompt to the guest's phone. Nothing counts as paid until M-Pesa confirms. */
+function MpesaPrompt({
+  bill,
+  allocs,
+  guests,
+  outstanding,
+  nameOf,
+}: {
+  bill: Bill;
+  allocs: Alloc[];
+  guests: Guest[];
+  outstanding: number;
+  nameOf: (g: string) => string;
+}) {
+  const send = useSendMpesaPrompt();
+  const blank = () => ({
+    alloc: "",
+    amount: outstanding > 0 ? String(Math.floor(outstanding / 100)) : "",
+    phone: "",
+    key: newKey("mpesa"),
+  });
+  const [f, setF] = useState(blank);
+  const cents = parseMoney(f.amount);
+  const whole = cents !== null && cents > 0 && cents % 100 === 0;
+  return (
+    <div className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/50 p-3">
+      <p className="text-sm font-medium">Send an M-Pesa prompt</p>
+      <p className="text-xs text-slate-600">
+        The guest gets a prompt on their phone and enters their M-Pesa PIN. It counts as paid only
+        after M-Pesa confirms it.
+      </p>
+      <div className="flex flex-wrap items-end gap-3">
+        <Field label="For">
+          <select
+            className={input}
+            value={f.alloc}
+            onChange={(e) => {
+              const a = allocs.find((x) => x.allocation_id === e.target.value);
+              const g = a && guests.find((x) => x.id === a.session_guest_id);
+              setF({
+                ...f,
+                alloc: e.target.value,
+                amount: a
+                  ? String(Math.floor(Math.max(0, Number(a.outstanding_cents)) / 100))
+                  : f.amount,
+                phone: g?.phone ?? f.phone,
+              });
+            }}
+          >
+            <option value="">Whole bill</option>
+            {allocs.map((a) => (
+              <option key={a.allocation_id} value={a.allocation_id}>
+                {nameOf(a.session_guest_id)}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <div className="w-40">
+          <Field label="Guest's M-Pesa number">
+            <input
+              className={input}
+              inputMode="tel"
+              placeholder="0712 345 678"
+              value={f.phone}
+              onChange={(e) => setF({ ...f, phone: e.target.value })}
+            />
+          </Field>
+        </div>
+        <div className="w-32">
+          <Field label="Amount (KES)">
+            <input
+              className={input}
+              inputMode="numeric"
+              value={f.amount}
+              onChange={(e) => setF({ ...f, amount: e.target.value })}
+            />
+          </Field>
+        </div>
+        <button
+          className={btn}
+          disabled={!whole || !toMsisdn(f.phone) || send.isPending}
+          onClick={() =>
+            send.mutate(
+              {
+                billId: bill.id,
+                allocationId: f.alloc || null,
+                amountCents: cents ?? 0,
+                phoneNumber: f.phone,
+                idempotencyKey: f.key,
+              },
+              {
+                onSuccess: () => setF(blank()),
+                // A refused prompt is final; a corrected retry must be a new request.
+                onError: () => setF((cur) => ({ ...cur, key: newKey("mpesa") })),
+              },
+            )
+          }
+        >
+          {send.isPending ? "Sending…" : "Send M-Pesa prompt"}
+        </button>
+      </div>
+      {cents !== null && cents > 0 && !whole && (
+        <p className="text-xs text-amber-700">M-Pesa prompts take whole shillings.</p>
+      )}
+      <ErrorLine error={send.error} />
+    </div>
   );
 }
