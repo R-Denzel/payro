@@ -15,6 +15,7 @@ import { Route as AnalyticsRouteImport } from './routes/analytics'
 import { Route as AuthRouteImport } from './routes/auth'
 import { Route as GroupsRouteImport } from './routes/groups'
 import { Route as HomeRouteImport } from './routes/home'
+import { Route as HospitalityRouteImport } from './routes/hospitality'
 import { Route as NotificationsRouteImport } from './routes/notifications'
 import { Route as OnboardingRouteImport } from './routes/onboarding'
 import { Route as PayRouteImport } from './routes/pay'
@@ -29,7 +30,15 @@ import { Route as AuthCallbackRouteImport } from './routes/auth_.callback'
 import { Route as AuthOtpRouteImport } from './routes/auth_.otp'
 import { Route as ExpenseIdRouteImport } from './routes/expense.$id'
 import { Route as ExpenseNewRouteImport } from './routes/expense.new'
+import { Route as GTokenRouteImport } from './routes/g.$token'
+import { Route as GroupsIndexRouteImport } from './routes/groups.index'
 import { Route as GroupsIdRouteImport } from './routes/groups.$id'
+import { Route as HospitalityIndexRouteImport } from './routes/hospitality.index'
+import { Route as HospitalityGuestsRouteImport } from './routes/hospitality.guests'
+import { Route as HospitalityMenuRouteImport } from './routes/hospitality.menu'
+import { Route as HospitalityReportsRouteImport } from './routes/hospitality.reports'
+import { Route as HospitalitySettingsRouteImport } from './routes/hospitality.settings'
+import { Route as HospitalityStockRouteImport } from './routes/hospitality.stock'
 import { Route as RTokenRouteImport } from './routes/r.$token'
 import { Route as RestaurantIndexRouteImport } from './routes/restaurant.index'
 import { Route as RestaurantBillsRouteImport } from './routes/restaurant.bills'
@@ -43,6 +52,7 @@ import { Route as RestaurantSessionsRouteImport } from './routes/restaurant.sess
 import { Route as RestaurantSettingsRouteImport } from './routes/restaurant.settings'
 import { Route as RestaurantSettlementsRouteImport } from './routes/restaurant.settlements'
 import { Route as SplitTokenRouteImport } from './routes/split.$token'
+import { Route as HospitalitySessionsIdRouteImport } from './routes/hospitality.sessions.$id'
 import { Route as RestaurantJoinTokenRouteImport } from './routes/restaurant.join.$token'
 
 const IndexRoute = IndexRouteImport.update({
@@ -73,6 +83,11 @@ const GroupsRoute = GroupsRouteImport.update({
 const HomeRoute = HomeRouteImport.update({
   id: '/home',
   path: '/home',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const HospitalityRoute = HospitalityRouteImport.update({
+  id: '/hospitality',
+  path: '/hospitality',
   getParentRoute: () => rootRouteImport,
 } as any)
 const NotificationsRoute = NotificationsRouteImport.update({
@@ -145,10 +160,50 @@ const ExpenseNewRoute = ExpenseNewRouteImport.update({
   path: '/expense/new',
   getParentRoute: () => rootRouteImport,
 } as any)
+const GTokenRoute = GTokenRouteImport.update({
+  id: '/g/$token',
+  path: '/g/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const GroupsIndexRoute = GroupsIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => GroupsRoute,
+} as any)
 const GroupsIdRoute = GroupsIdRouteImport.update({
   id: '/$id',
   path: '/$id',
   getParentRoute: () => GroupsRoute,
+} as any)
+const HospitalityIndexRoute = HospitalityIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => HospitalityRoute,
+} as any)
+const HospitalityGuestsRoute = HospitalityGuestsRouteImport.update({
+  id: '/guests',
+  path: '/guests',
+  getParentRoute: () => HospitalityRoute,
+} as any)
+const HospitalityMenuRoute = HospitalityMenuRouteImport.update({
+  id: '/menu',
+  path: '/menu',
+  getParentRoute: () => HospitalityRoute,
+} as any)
+const HospitalityReportsRoute = HospitalityReportsRouteImport.update({
+  id: '/reports',
+  path: '/reports',
+  getParentRoute: () => HospitalityRoute,
+} as any)
+const HospitalitySettingsRoute = HospitalitySettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
+  getParentRoute: () => HospitalityRoute,
+} as any)
+const HospitalityStockRoute = HospitalityStockRouteImport.update({
+  id: '/stock',
+  path: '/stock',
+  getParentRoute: () => HospitalityRoute,
 } as any)
 const RTokenRoute = RTokenRouteImport.update({
   id: '/r/$token',
@@ -215,6 +270,11 @@ const SplitTokenRoute = SplitTokenRouteImport.update({
   path: '/split/$token',
   getParentRoute: () => rootRouteImport,
 } as any)
+const HospitalitySessionsIdRoute = HospitalitySessionsIdRouteImport.update({
+  id: '/sessions/$id',
+  path: '/sessions/$id',
+  getParentRoute: () => HospitalityRoute,
+} as any)
 const RestaurantJoinTokenRoute = RestaurantJoinTokenRouteImport.update({
   id: '/join/$token',
   path: '/join/$token',
@@ -228,6 +288,7 @@ export interface FileRoutesByFullPath {
   '/auth': typeof AuthRoute
   '/groups': typeof GroupsRouteWithChildren
   '/home': typeof HomeRoute
+  '/hospitality': typeof HospitalityRouteWithChildren
   '/notifications': typeof NotificationsRoute
   '/onboarding': typeof OnboardingRoute
   '/pay': typeof PayRoute
@@ -242,7 +303,13 @@ export interface FileRoutesByFullPath {
   '/auth/otp': typeof AuthOtpRoute
   '/expense/$id': typeof ExpenseIdRoute
   '/expense/new': typeof ExpenseNewRoute
+  '/g/$token': typeof GTokenRoute
   '/groups/$id': typeof GroupsIdRoute
+  '/hospitality/guests': typeof HospitalityGuestsRoute
+  '/hospitality/menu': typeof HospitalityMenuRoute
+  '/hospitality/reports': typeof HospitalityReportsRoute
+  '/hospitality/settings': typeof HospitalitySettingsRoute
+  '/hospitality/stock': typeof HospitalityStockRoute
   '/r/$token': typeof RTokenRoute
   '/restaurant/bills': typeof RestaurantBillsRoute
   '/restaurant/dashboard': typeof RestaurantDashboardRoute
@@ -255,7 +322,10 @@ export interface FileRoutesByFullPath {
   '/restaurant/settings': typeof RestaurantSettingsRoute
   '/restaurant/settlements': typeof RestaurantSettlementsRoute
   '/split/$token': typeof SplitTokenRoute
+  '/groups/': typeof GroupsIndexRoute
+  '/hospitality/': typeof HospitalityIndexRoute
   '/restaurant/': typeof RestaurantIndexRoute
+  '/hospitality/sessions/$id': typeof HospitalitySessionsIdRoute
   '/restaurant/join/$token': typeof RestaurantJoinTokenRoute
 }
 export interface FileRoutesByTo {
@@ -263,7 +333,6 @@ export interface FileRoutesByTo {
   '/activity': typeof ActivityRoute
   '/analytics': typeof AnalyticsRoute
   '/auth': typeof AuthRoute
-  '/groups': typeof GroupsRouteWithChildren
   '/home': typeof HomeRoute
   '/notifications': typeof NotificationsRoute
   '/onboarding': typeof OnboardingRoute
@@ -278,7 +347,13 @@ export interface FileRoutesByTo {
   '/auth/otp': typeof AuthOtpRoute
   '/expense/$id': typeof ExpenseIdRoute
   '/expense/new': typeof ExpenseNewRoute
+  '/g/$token': typeof GTokenRoute
   '/groups/$id': typeof GroupsIdRoute
+  '/hospitality/guests': typeof HospitalityGuestsRoute
+  '/hospitality/menu': typeof HospitalityMenuRoute
+  '/hospitality/reports': typeof HospitalityReportsRoute
+  '/hospitality/settings': typeof HospitalitySettingsRoute
+  '/hospitality/stock': typeof HospitalityStockRoute
   '/r/$token': typeof RTokenRoute
   '/restaurant/bills': typeof RestaurantBillsRoute
   '/restaurant/dashboard': typeof RestaurantDashboardRoute
@@ -291,7 +366,10 @@ export interface FileRoutesByTo {
   '/restaurant/settings': typeof RestaurantSettingsRoute
   '/restaurant/settlements': typeof RestaurantSettlementsRoute
   '/split/$token': typeof SplitTokenRoute
+  '/groups': typeof GroupsIndexRoute
+  '/hospitality': typeof HospitalityIndexRoute
   '/restaurant': typeof RestaurantIndexRoute
+  '/hospitality/sessions/$id': typeof HospitalitySessionsIdRoute
   '/restaurant/join/$token': typeof RestaurantJoinTokenRoute
 }
 export interface FileRoutesById {
@@ -302,6 +380,7 @@ export interface FileRoutesById {
   '/auth': typeof AuthRoute
   '/groups': typeof GroupsRouteWithChildren
   '/home': typeof HomeRoute
+  '/hospitality': typeof HospitalityRouteWithChildren
   '/notifications': typeof NotificationsRoute
   '/onboarding': typeof OnboardingRoute
   '/pay': typeof PayRoute
@@ -316,7 +395,13 @@ export interface FileRoutesById {
   '/auth_/otp': typeof AuthOtpRoute
   '/expense/$id': typeof ExpenseIdRoute
   '/expense/new': typeof ExpenseNewRoute
+  '/g/$token': typeof GTokenRoute
   '/groups/$id': typeof GroupsIdRoute
+  '/hospitality/guests': typeof HospitalityGuestsRoute
+  '/hospitality/menu': typeof HospitalityMenuRoute
+  '/hospitality/reports': typeof HospitalityReportsRoute
+  '/hospitality/settings': typeof HospitalitySettingsRoute
+  '/hospitality/stock': typeof HospitalityStockRoute
   '/r/$token': typeof RTokenRoute
   '/restaurant/bills': typeof RestaurantBillsRoute
   '/restaurant/dashboard': typeof RestaurantDashboardRoute
@@ -329,7 +414,10 @@ export interface FileRoutesById {
   '/restaurant/settings': typeof RestaurantSettingsRoute
   '/restaurant/settlements': typeof RestaurantSettlementsRoute
   '/split/$token': typeof SplitTokenRoute
+  '/groups/': typeof GroupsIndexRoute
+  '/hospitality/': typeof HospitalityIndexRoute
   '/restaurant/': typeof RestaurantIndexRoute
+  '/hospitality/sessions/$id': typeof HospitalitySessionsIdRoute
   '/restaurant/join/$token': typeof RestaurantJoinTokenRoute
 }
 export interface FileRouteTypes {
@@ -341,6 +429,7 @@ export interface FileRouteTypes {
     | '/auth'
     | '/groups'
     | '/home'
+    | '/hospitality'
     | '/notifications'
     | '/onboarding'
     | '/pay'
@@ -355,7 +444,13 @@ export interface FileRouteTypes {
     | '/auth/otp'
     | '/expense/$id'
     | '/expense/new'
+    | '/g/$token'
     | '/groups/$id'
+    | '/hospitality/guests'
+    | '/hospitality/menu'
+    | '/hospitality/reports'
+    | '/hospitality/settings'
+    | '/hospitality/stock'
     | '/r/$token'
     | '/restaurant/bills'
     | '/restaurant/dashboard'
@@ -368,7 +463,10 @@ export interface FileRouteTypes {
     | '/restaurant/settings'
     | '/restaurant/settlements'
     | '/split/$token'
+    | '/groups/'
+    | '/hospitality/'
     | '/restaurant/'
+    | '/hospitality/sessions/$id'
     | '/restaurant/join/$token'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -376,7 +474,6 @@ export interface FileRouteTypes {
     | '/activity'
     | '/analytics'
     | '/auth'
-    | '/groups'
     | '/home'
     | '/notifications'
     | '/onboarding'
@@ -391,7 +488,13 @@ export interface FileRouteTypes {
     | '/auth/otp'
     | '/expense/$id'
     | '/expense/new'
+    | '/g/$token'
     | '/groups/$id'
+    | '/hospitality/guests'
+    | '/hospitality/menu'
+    | '/hospitality/reports'
+    | '/hospitality/settings'
+    | '/hospitality/stock'
     | '/r/$token'
     | '/restaurant/bills'
     | '/restaurant/dashboard'
@@ -404,7 +507,10 @@ export interface FileRouteTypes {
     | '/restaurant/settings'
     | '/restaurant/settlements'
     | '/split/$token'
+    | '/groups'
+    | '/hospitality'
     | '/restaurant'
+    | '/hospitality/sessions/$id'
     | '/restaurant/join/$token'
   id:
     | '__root__'
@@ -414,6 +520,7 @@ export interface FileRouteTypes {
     | '/auth'
     | '/groups'
     | '/home'
+    | '/hospitality'
     | '/notifications'
     | '/onboarding'
     | '/pay'
@@ -428,7 +535,13 @@ export interface FileRouteTypes {
     | '/auth_/otp'
     | '/expense/$id'
     | '/expense/new'
+    | '/g/$token'
     | '/groups/$id'
+    | '/hospitality/guests'
+    | '/hospitality/menu'
+    | '/hospitality/reports'
+    | '/hospitality/settings'
+    | '/hospitality/stock'
     | '/r/$token'
     | '/restaurant/bills'
     | '/restaurant/dashboard'
@@ -441,7 +554,10 @@ export interface FileRouteTypes {
     | '/restaurant/settings'
     | '/restaurant/settlements'
     | '/split/$token'
+    | '/groups/'
+    | '/hospitality/'
     | '/restaurant/'
+    | '/hospitality/sessions/$id'
     | '/restaurant/join/$token'
   fileRoutesById: FileRoutesById
 }
@@ -452,6 +568,7 @@ export interface RootRouteChildren {
   AuthRoute: typeof AuthRoute
   GroupsRoute: typeof GroupsRouteWithChildren
   HomeRoute: typeof HomeRoute
+  HospitalityRoute: typeof HospitalityRouteWithChildren
   NotificationsRoute: typeof NotificationsRoute
   OnboardingRoute: typeof OnboardingRoute
   PayRoute: typeof PayRoute
@@ -466,6 +583,7 @@ export interface RootRouteChildren {
   AuthOtpRoute: typeof AuthOtpRoute
   ExpenseIdRoute: typeof ExpenseIdRoute
   ExpenseNewRoute: typeof ExpenseNewRoute
+  GTokenRoute: typeof GTokenRoute
   RTokenRoute: typeof RTokenRoute
   SplitTokenRoute: typeof SplitTokenRoute
 }
@@ -512,6 +630,13 @@ declare module '@tanstack/react-router' {
       path: '/home'
       fullPath: '/home'
       preLoaderRoute: typeof HomeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/hospitality': {
+      id: '/hospitality'
+      path: '/hospitality'
+      fullPath: '/hospitality'
+      preLoaderRoute: typeof HospitalityRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/notifications': {
@@ -612,12 +737,68 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ExpenseNewRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/g/$token': {
+      id: '/g/$token'
+      path: '/g/$token'
+      fullPath: '/g/$token'
+      preLoaderRoute: typeof GTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/groups/': {
+      id: '/groups/'
+      path: '/'
+      fullPath: '/groups/'
+      preLoaderRoute: typeof GroupsIndexRouteImport
+      parentRoute: typeof GroupsRoute
+    }
     '/groups/$id': {
       id: '/groups/$id'
       path: '/$id'
       fullPath: '/groups/$id'
       preLoaderRoute: typeof GroupsIdRouteImport
       parentRoute: typeof GroupsRoute
+    }
+    '/hospitality/': {
+      id: '/hospitality/'
+      path: '/'
+      fullPath: '/hospitality/'
+      preLoaderRoute: typeof HospitalityIndexRouteImport
+      parentRoute: typeof HospitalityRoute
+    }
+    '/hospitality/guests': {
+      id: '/hospitality/guests'
+      path: '/guests'
+      fullPath: '/hospitality/guests'
+      preLoaderRoute: typeof HospitalityGuestsRouteImport
+      parentRoute: typeof HospitalityRoute
+    }
+    '/hospitality/menu': {
+      id: '/hospitality/menu'
+      path: '/menu'
+      fullPath: '/hospitality/menu'
+      preLoaderRoute: typeof HospitalityMenuRouteImport
+      parentRoute: typeof HospitalityRoute
+    }
+    '/hospitality/reports': {
+      id: '/hospitality/reports'
+      path: '/reports'
+      fullPath: '/hospitality/reports'
+      preLoaderRoute: typeof HospitalityReportsRouteImport
+      parentRoute: typeof HospitalityRoute
+    }
+    '/hospitality/settings': {
+      id: '/hospitality/settings'
+      path: '/settings'
+      fullPath: '/hospitality/settings'
+      preLoaderRoute: typeof HospitalitySettingsRouteImport
+      parentRoute: typeof HospitalityRoute
+    }
+    '/hospitality/stock': {
+      id: '/hospitality/stock'
+      path: '/stock'
+      fullPath: '/hospitality/stock'
+      preLoaderRoute: typeof HospitalityStockRouteImport
+      parentRoute: typeof HospitalityRoute
     }
     '/r/$token': {
       id: '/r/$token'
@@ -710,6 +891,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SplitTokenRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/hospitality/sessions/$id': {
+      id: '/hospitality/sessions/$id'
+      path: '/sessions/$id'
+      fullPath: '/hospitality/sessions/$id'
+      preLoaderRoute: typeof HospitalitySessionsIdRouteImport
+      parentRoute: typeof HospitalityRoute
+    }
     '/restaurant/join/$token': {
       id: '/restaurant/join/$token'
       path: '/join/$token'
@@ -722,14 +910,40 @@ declare module '@tanstack/react-router' {
 
 interface GroupsRouteChildren {
   GroupsIdRoute: typeof GroupsIdRoute
+  GroupsIndexRoute: typeof GroupsIndexRoute
 }
 
 const GroupsRouteChildren: GroupsRouteChildren = {
   GroupsIdRoute: GroupsIdRoute,
+  GroupsIndexRoute: GroupsIndexRoute,
 }
 
 const GroupsRouteWithChildren =
   GroupsRoute._addFileChildren(GroupsRouteChildren)
+
+interface HospitalityRouteChildren {
+  HospitalityGuestsRoute: typeof HospitalityGuestsRoute
+  HospitalityMenuRoute: typeof HospitalityMenuRoute
+  HospitalityReportsRoute: typeof HospitalityReportsRoute
+  HospitalitySettingsRoute: typeof HospitalitySettingsRoute
+  HospitalityStockRoute: typeof HospitalityStockRoute
+  HospitalityIndexRoute: typeof HospitalityIndexRoute
+  HospitalitySessionsIdRoute: typeof HospitalitySessionsIdRoute
+}
+
+const HospitalityRouteChildren: HospitalityRouteChildren = {
+  HospitalityGuestsRoute: HospitalityGuestsRoute,
+  HospitalityMenuRoute: HospitalityMenuRoute,
+  HospitalityReportsRoute: HospitalityReportsRoute,
+  HospitalitySettingsRoute: HospitalitySettingsRoute,
+  HospitalityStockRoute: HospitalityStockRoute,
+  HospitalityIndexRoute: HospitalityIndexRoute,
+  HospitalitySessionsIdRoute: HospitalitySessionsIdRoute,
+}
+
+const HospitalityRouteWithChildren = HospitalityRoute._addFileChildren(
+  HospitalityRouteChildren,
+)
 
 interface RestaurantRouteChildren {
   RestaurantBillsRoute: typeof RestaurantBillsRoute
@@ -772,6 +986,7 @@ const rootRouteChildren: RootRouteChildren = {
   AuthRoute: AuthRoute,
   GroupsRoute: GroupsRouteWithChildren,
   HomeRoute: HomeRoute,
+  HospitalityRoute: HospitalityRouteWithChildren,
   NotificationsRoute: NotificationsRoute,
   OnboardingRoute: OnboardingRoute,
   PayRoute: PayRoute,
@@ -786,6 +1001,7 @@ const rootRouteChildren: RootRouteChildren = {
   AuthOtpRoute: AuthOtpRoute,
   ExpenseIdRoute: ExpenseIdRoute,
   ExpenseNewRoute: ExpenseNewRoute,
+  GTokenRoute: GTokenRoute,
   RTokenRoute: RTokenRoute,
   SplitTokenRoute: SplitTokenRoute,
 }

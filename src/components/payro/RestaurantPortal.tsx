@@ -1,4 +1,5 @@
 import { Link, useNavigate } from "@tanstack/react-router";
+import { getSupabase } from "@/lib/supabase";
 import {
   BarChart3,
   Banknote,
