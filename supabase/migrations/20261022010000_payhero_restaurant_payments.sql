@@ -1,10 +1,13 @@
 -- PayHero M-Pesa collections for restaurant bills.
--- Run after the base, app_functions, restaurant_portal, and restaurant session SQL.
--- This stores a PayHero channel ID per restaurant and adds provider references to payments.
--- It does not store PayHero credentials. Those belong in Supabase Edge Function secrets.
+-- Folded from supabase/manual/03_payhero_restaurant_payments.sql. Stores a PayHero
+-- channel ID per restaurant and provider references on payments. It stores no PayHero
+-- credentials; those belong in Edge Function secrets.
+-- record_payment merges both earlier versions: the expense-before-participant lock
+-- order from 20261021000000_expense_split_invites.sql, and the restaurant rules from
+-- the manual SQL (restaurant M-Pesa only through PayHero; cash by owner/manager).
+-- Idempotent, so it is safe on a database where the manual SQL already ran.
 
 begin;
-
 alter table public.restaurants
   add column if not exists payhero_channel_id bigint;
 
@@ -119,19 +122,23 @@ revoke all on function public.complete_payhero_payment(text, bigint, text, text)
 grant execute on function public.complete_payhero_payment(text, bigint, text, text)
   to service_role;
 
--- Restaurant M-Pesa payments must be confirmed by PayHero; authorized restaurant managers may record cash.
+-- Personal shares: the creator or the payer may record a payment.
+-- Restaurant shares: M-Pesa must be confirmed by PayHero (complete_payhero_payment);
+-- only a restaurant owner or manager may record cash.
 create or replace function public.record_payment(
   _participant_id uuid,
   _provider public.payment_provider,
   _amount_cents bigint default null,
   _provider_ref text default null
-) returns uuid
+)
+returns uuid
 language plpgsql
 security definer
 set search_path = ''
 as $$
 declare
   _uid uuid := auth.uid();
+  _expense_id uuid;
   _p public.expense_participants%rowtype;
   _creator uuid;
   _restaurant_id uuid;
@@ -139,8 +146,26 @@ declare
   _amount bigint;
   _payment_id uuid;
 begin
-  select * into _p from public.expense_participants where id = _participant_id for update;
-  if not found then raise exception 'Share not found'; end if;
+  select expense_id into _expense_id
+  from public.expense_participants
+  where id = _participant_id;
+  if not found then
+    raise exception 'Share not found';
+  end if;
+
+  -- Keep payment writes in the same expense-before-participant lock order as item claims.
+  perform 1 from public.expenses where id = _expense_id for update;
+  if not found then
+    raise exception 'Expense not found';
+  end if;
+
+  select * into _p
+  from public.expense_participants
+  where id = _participant_id
+  for update;
+  if not found then
+    raise exception 'Share not found';
+  end if;
 
   select e.creator_id, e.restaurant_id into _creator, _restaurant_id
   from public.expenses e where e.id = _p.expense_id;
@@ -162,7 +187,9 @@ begin
   end if;
 
   _outstanding := _p.amount_due_cents - _p.amount_paid_cents;
-  if _outstanding <= 0 then raise exception 'This share is already paid'; end if;
+  if _outstanding <= 0 then
+    raise exception 'This share is already paid';
+  end if;
   _amount := coalesce(_amount_cents, _outstanding);
   if _amount <= 0 or _amount > _outstanding then
     raise exception 'Amount must be between 1 and %', _outstanding;

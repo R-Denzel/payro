@@ -26,9 +26,9 @@ npm run test:db
 
 Runs every migration (including the existing ones) in an in-memory Postgres (PGlite) with a minimal stand-in for Supabase `auth` and `storage`, then runs the SQL behaviour tests in `supabase/tests/`. It never connects to a real project.
 
-## Important: schema drift
+## Schema drift (resolved)
 
-`supabase/manual/*.sql` (restaurant sessions, invites, PayHero tables and RPCs) were applied by hand and are **not** in `supabase/migrations/`. The new migrations do not depend on them, but a fresh database built only from `migrations/` will not have those tables. Decide separately whether to fold the manual files into migrations.
+The SQL that used to be applied by hand from `supabase/manual/` (restaurant sessions, invites, PayHero tables and RPCs) is now in `supabase/migrations/` (`20261020010000`, `20261022010000`, `20261022020000`), so a fresh database built only from `migrations/` matches production. See `supabase/manual/README.md` for how to record them as applied on the existing project.
 
 ## Applying to a real project
 
