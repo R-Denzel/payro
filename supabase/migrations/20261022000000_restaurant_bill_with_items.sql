@@ -1,6 +1,6 @@
 -- Install the RPC used by the restaurant bill publishing form.
 -- Requires the base/app-functions migrations, restaurant portal schema, and
--- restaurant_sessions setup from supabase/manual/01_restaurant_session_bills.sql.
+-- restaurant_sessions table from 20261020010000_restaurant_sessions.sql.
 
 begin;
 

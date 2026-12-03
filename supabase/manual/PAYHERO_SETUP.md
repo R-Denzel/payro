@@ -8,10 +8,8 @@ PayHero's public API documentation requires a registered `channel_id` for each c
 
 ## Database
 
-1. Confirm the base schema, app functions, and restaurant portal schema are already installed.
-2. Run `01_restaurant_session_bills.sql` so published restaurant bills are allocated as whole KES shares.
-3. Run `03_payhero_restaurant_payments.sql` to add restaurant channel IDs and PayHero transaction references, restrict self-reported restaurant M-Pesa payments, and add the atomic callback confirmation function.
-4. After PayHero verifies the restaurant channel, set that restaurant's channel ID in `public.restaurants.payhero_channel_id`. Do not let a restaurant select another merchant's channel.
+1. Apply the migrations in `supabase/migrations/`. Restaurant sessions (whole KES shares) are in `20261020010000_restaurant_sessions.sql`; restaurant channel IDs, PayHero transaction references, the block on self-reported restaurant M-Pesa payments and the atomic callback confirmation function are in `20261022010000_payhero_restaurant_payments.sql`.
+2. After PayHero verifies the restaurant channel, set that restaurant's channel ID in `public.restaurants.payhero_channel_id`. Do not let a restaurant select another merchant's channel.
 
 The channel assignment looks like this; replace both values with the verified channel ID and restaurant UUID:
 

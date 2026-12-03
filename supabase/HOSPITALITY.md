@@ -8,6 +8,7 @@ Migrations (additive only; no existing table is altered or dropped, apart from t
 | `20261102000000_hospitality_guests_bills.sql` | guests, groups, table sessions, bills, allocations (equal / items / custom), payments, refunds, QR guest RPCs |
 | `20261103000000_hospitality_inventory.sql` | suppliers, ingredients, locations, purchase orders, goods received, batches, append-only stock ledger, counts, wastage, reorder and expiry views |
 | `20261104000000_hospitality_recipes_costing.sql` | menu items, versioned recipes and sub-recipes, costing, profitability, theoretical consumption, variance, Morning Briefing |
+| `20261105000000_backfill_legacy_restaurants.sql` | one-time, re-runnable backfill: every approved legacy restaurant with an owner or manager gets an organisation, outlet (linked by `legacy_restaurant_id`) and copied members. Legacy tables and flows are untouched. Undo with `undo_legacy_restaurant_backfill()` (service role; removes only organisations nobody has used yet). Restaurants approved later still adopt via `adopt_legacy_restaurant`. |
 
 ## Rules the schema enforces
 
@@ -26,9 +27,9 @@ npm run test:db
 
 Runs every migration (including the existing ones) in an in-memory Postgres (PGlite) with a minimal stand-in for Supabase `auth` and `storage`, then runs the SQL behaviour tests in `supabase/tests/`. It never connects to a real project.
 
-## Important: schema drift
+## Schema drift (resolved)
 
-`supabase/manual/*.sql` (restaurant sessions, invites, PayHero tables and RPCs) were applied by hand and are **not** in `supabase/migrations/`. The new migrations do not depend on them, but a fresh database built only from `migrations/` will not have those tables. Decide separately whether to fold the manual files into migrations.
+The SQL that used to be applied by hand from `supabase/manual/` (restaurant sessions, invites, PayHero tables and RPCs) is now in `supabase/migrations/` (`20261020010000`, `20261022010000`, `20261022020000`), so a fresh database built only from `migrations/` matches production. See `supabase/manual/README.md` for how to record them as applied on the existing project.
 
 ## Applying to a real project
 
