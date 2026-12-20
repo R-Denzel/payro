@@ -13,6 +13,7 @@ import {
   usePayHeroPaymentStatus,
   useRecordPayment,
   useRestaurantSessions,
+  useSetPaymentNote,
   type PaymentProvider,
 } from "@/lib/data";
 import { formatMoney } from "@/lib/money";
@@ -60,7 +61,14 @@ function Pay() {
     to: string;
     currency: string;
   } | null>(null);
-  const [done, setDone] = useState<{ amount: number; to: string; currency: string } | null>(null);
+  const [done, setDone] = useState<{
+    id: string;
+    amount: number;
+    to: string;
+    currency: string;
+    method: PaymentProvider;
+    reference?: string;
+  } | null>(null);
   const payHeroStatus = usePayHeroPaymentStatus(pendingPayment?.id ?? null);
   useEffect(() => {
     if (payHeroStatus.data === "success") {
@@ -98,28 +106,13 @@ function Pay() {
   const backTo = search.group ? `/groups/${search.group}` : "/home";
   const debt = debts.find((d) => d.participant.id === selected) ?? null;
 
-  const confirmation = done ?? (payHeroStatus.data === "success" ? pendingPayment : null);
+  const confirmation =
+    done ??
+    (payHeroStatus.data === "success" && pendingPayment
+      ? { ...pendingPayment, method: "mpesa" as PaymentProvider, reference: undefined }
+      : null);
   if (confirmation)
-    return (
-      <MobileFrame showNav={false}>
-        <div className="h-full flex flex-col items-center justify-center px-6 text-center animate-fade-in">
-          <div className="h-24 w-24 rounded-full payro-gradient flex items-center justify-center shadow-glow animate-scale-in">
-            <Check className="h-12 w-12 text-white" strokeWidth={3} />
-          </div>
-          <h2 className="mt-6 text-2xl font-bold text-navy">Payment confirmed</h2>
-          <p className="mt-1 text-muted-foreground">
-            {formatMoney(confirmation.amount, confirmation.currency)} to {confirmation.to}
-          </p>
-          <p className="mt-1 text-xs text-muted-foreground">They've been notified.</p>
-          <button
-            onClick={() => nav({ to: "/home" })}
-            className="mt-8 w-full h-14 rounded-2xl payro-gradient text-white font-semibold shadow-glow"
-          >
-            Done
-          </button>
-        </div>
-      </MobileFrame>
-    );
+    return <PaymentReceipt payment={confirmation} onDone={() => nav({ to: backTo })} />;
 
   if (pendingPayment)
     return (
@@ -348,11 +341,14 @@ function Pay() {
                 record.mutate(
                   { participantId: debt.participant.id, provider: method, reference },
                   {
-                    onSuccess: () =>
+                    onSuccess: (id) =>
                       setDone({
+                        id,
                         amount: debt.amount,
                         to: debt.to,
                         currency: debt.expense.currency,
+                        method,
+                        reference: reference || undefined,
                       }),
                   },
                 );
@@ -374,6 +370,116 @@ function Pay() {
             </button>
           </>
         )}
+      </div>
+    </MobileFrame>
+  );
+}
+
+const METHOD_NAME: Record<PaymentProvider, string> = {
+  mpesa: "M-Pesa",
+  airtel: "Airtel Money",
+  mtn: "MTN MoMo",
+  card: "Card",
+  cash: "Cash",
+};
+
+/** Proof of payment: amount, who it went to, method, reference, time, and an optional note. */
+function PaymentReceipt({
+  payment,
+  onDone,
+}: {
+  payment: {
+    id: string;
+    amount: number;
+    to: string;
+    currency: string;
+    method: PaymentProvider;
+    reference?: string;
+  };
+  onDone: () => void;
+}) {
+  const setNote = useSetPaymentNote();
+  const [note, setNoteText] = useState("");
+  const [saved, setSaved] = useState(false);
+  const [at] = useState(() => new Date());
+  const confirmedByProvider = payment.method === "mpesa" && !payment.reference;
+  const rows: [string, string][] = [
+    ["Paid to", payment.to],
+    ["Method", METHOD_NAME[payment.method]],
+    ["Payro reference", payment.id.slice(0, 8).toUpperCase()],
+    ...(payment.reference ? ([["Transaction code", payment.reference]] as [string, string][]) : []),
+    [
+      "Time",
+      at.toLocaleString("en-KE", {
+        day: "numeric",
+        month: "short",
+        hour: "2-digit",
+        minute: "2-digit",
+      }),
+    ],
+  ];
+  return (
+    <MobileFrame showNav={false}>
+      <div className="flex min-h-full flex-col px-6 py-8 animate-fade-in">
+        <div className="text-center">
+          <div className="mx-auto h-20 w-20 rounded-full payro-gradient flex items-center justify-center shadow-glow animate-scale-in">
+            <Check className="h-10 w-10 text-white" strokeWidth={3} />
+          </div>
+          <h2 className="mt-5 text-2xl font-bold text-navy">
+            {confirmedByProvider ? "Payment confirmed" : "Payment recorded"}
+          </h2>
+          <p className="mt-1 text-3xl font-bold text-navy">
+            {formatMoney(payment.amount, payment.currency)}
+          </p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {confirmedByProvider
+              ? "M-Pesa confirmed this payment. They've been notified."
+              : "Recorded by you. They've been notified."}
+          </p>
+        </div>
+        <div className="mt-6 rounded-2xl border border-dashed border-border bg-white divide-y divide-dashed divide-border">
+          {rows.map(([k, v]) => (
+            <div key={k} className="flex justify-between gap-3 px-4 py-2.5 text-sm">
+              <span className="text-muted-foreground">{k}</span>
+              <span className="text-right font-semibold text-navy">{v}</span>
+            </div>
+          ))}
+        </div>
+        <label
+          className="mt-5 text-xs font-semibold uppercase tracking-wider text-muted-foreground"
+          htmlFor="payment-note"
+        >
+          Add a note (optional)
+        </label>
+        <div className="mt-2 flex gap-2">
+          <input
+            id="payment-note"
+            value={note}
+            onChange={(e) => {
+              setNoteText(e.target.value);
+              setSaved(false);
+            }}
+            maxLength={280}
+            placeholder="e.g. Paid from my sister's phone"
+            className="h-11 min-w-0 flex-1 rounded-xl border border-border bg-surface px-3 text-sm outline-none focus:border-primary"
+          />
+          <button
+            onClick={() =>
+              setNote.mutate({ paymentId: payment.id, note }, { onSuccess: () => setSaved(true) })
+            }
+            disabled={!note.trim() || setNote.isPending || saved}
+            className="h-11 rounded-xl border border-primary/30 px-4 text-sm font-semibold text-primary disabled:opacity-50"
+          >
+            {saved ? "Saved" : "Save"}
+          </button>
+        </div>
+        <FieldError error={setNote.error} />
+        <button
+          onClick={onDone}
+          className="mt-8 w-full h-14 rounded-2xl payro-gradient text-white font-semibold shadow-glow"
+        >
+          Done
+        </button>
       </div>
     </MobileFrame>
   );

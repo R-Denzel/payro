@@ -1,8 +1,8 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { MobileFrame, TopBar } from "@/components/payro/Frame";
 import { Avatar, EmptyState, ErrorNote, FieldError, Loading } from "@/components/payro/States";
-import { Check, Receipt, Store, UserPlus } from "lucide-react";
+import { Check, LogOut, Receipt, Settings2, Store, Trash2, UserPlus, X } from "lucide-react";
 import {
   balancesByPerson,
   currentUserId,
@@ -10,10 +10,16 @@ import {
   summarizeBalances,
   useAddMember,
   useExpenses,
+  useDeleteGroup,
   useGroup,
+  useLeaveGroup,
+  usePayments,
+  useRemoveGroupMember,
   useRestaurantSessions,
+  useUpdateGroup,
+  type Group,
 } from "@/lib/data";
-import { formatMoney, relativeDay } from "@/lib/money";
+import { formatMoney, relativeDay, timeOfDay } from "@/lib/money";
 import { requireProfileComplete } from "@/lib/route-guards";
 
 export const Route = createFileRoute("/groups/$id")({
@@ -28,7 +34,10 @@ function GroupDetail() {
   const group = useGroup(id);
   const expenses = useExpenses();
   const restaurantSessions = useRestaurantSessions();
+  const payments = usePayments();
+  const removeMember = useRemoveGroupMember();
   const [adding, setAdding] = useState(false);
+  const [info, setInfo] = useState(false);
 
   if (group.isLoading) {
     return (
@@ -71,6 +80,33 @@ function GroupDetail() {
     0,
   );
   const progress = totalDue === 0 ? 100 : Math.round((totalPaid / totalDue) * 100);
+  const openBills = groupExpenses.filter((e) => e.status === "open");
+  const groupExpenseIds = new Set(groupExpenses.map((e) => e.id));
+  const nameOf = (userId: string | null) =>
+    userId === me
+      ? "You"
+      : (personName(g.group_members.find((m) => m.user_id === userId)?.profiles) ?? "Someone");
+  // Recent activity: bills added and payments made in this group, newest first.
+  const activity = [
+    ...groupExpenses.map((e) => ({
+      key: `e:${e.id}`,
+      at: e.created_at,
+      text: `${staff.has(e.creator_id) ? restaurant!.restaurant_name : nameOf(e.creator_id)} added ${e.merchant}`,
+      amount: formatMoney(e.total_cents, e.currency),
+      expenseId: e.id,
+    })),
+    ...(payments.data ?? [])
+      .filter((p) => p.status === "success" && groupExpenseIds.has(p.expense_id))
+      .map((p) => ({
+        key: `p:${p.id}`,
+        at: p.created_at,
+        text: `${nameOf(p.payer_id)} paid · ${p.expenses?.merchant ?? "bill"}`,
+        amount: formatMoney(p.amount_cents, p.currency),
+        expenseId: p.expense_id,
+      })),
+  ]
+    .sort((a, b) => b.at.localeCompare(a.at))
+    .slice(0, 8);
 
   return (
     <MobileFrame>
@@ -82,9 +118,25 @@ function GroupDetail() {
             ? `${restaurant.restaurant_name} · ${members.length} guest${members.length === 1 ? "" : "s"}`
             : `${members.length} member${members.length === 1 ? "" : "s"}`
         }
+        right={
+          restaurant ? undefined : (
+            <button
+              onClick={() => setInfo((v) => !v)}
+              aria-label="Group info"
+              aria-expanded={info}
+              className="h-10 w-10 rounded-full bg-surface flex items-center justify-center text-navy"
+            >
+              {info ? <X className="h-4 w-4" /> : <Settings2 className="h-4 w-4" />}
+            </button>
+          )
+        }
       />
 
       <div className="px-5 pb-4">
+        {info && <GroupInfo group={g} isAdmin={isAdmin} onClose={() => setInfo(false)} />}
+        {g.description && !info && (
+          <p className="mb-3 text-sm text-muted-foreground">{g.description}</p>
+        )}
         <div className="rounded-3xl payro-gradient-dark p-5 relative overflow-hidden">
           <div className="absolute -right-8 -top-8 h-32 w-32 rounded-full bg-primary/40 blur-3xl" />
           <p className="text-white/60 text-xs uppercase tracking-wider">Your balance</p>
@@ -152,6 +204,87 @@ function GroupDetail() {
           )}
         </div>
 
+        {openBills.length > 0 && (
+          <div className="mt-6">
+            <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-3">
+              Open bills
+            </p>
+            <div className="-mx-5 flex gap-3 overflow-x-auto px-5 pb-1 snap-x">
+              {openBills.map((e) => {
+                const due = e.expense_participants.reduce((a, p) => a + p.amount_due_cents, 0);
+                const paid = e.expense_participants.reduce((a, p) => a + p.amount_paid_cents, 0);
+                const mine = e.expense_participants.find((p) => p.user_id === me);
+                return (
+                  <Link
+                    key={e.id}
+                    to="/expense/$id"
+                    params={{ id: e.id }}
+                    className="w-44 shrink-0 snap-start rounded-2xl border border-border bg-white p-3"
+                  >
+                    <p className="truncate text-sm font-semibold text-navy">{e.merchant}</p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {staff.has(e.creator_id) ? restaurant!.restaurant_name : nameOf(e.creator_id)}
+                    </p>
+                    <p className="mt-2 text-lg font-bold text-navy">
+                      {formatMoney(e.total_cents, e.currency)}
+                    </p>
+                    <div className="mt-2 flex -space-x-2">
+                      {e.expense_participants.slice(0, 5).map((p) => (
+                        <Avatar
+                          key={p.id}
+                          name={p.profiles?.full_name ?? p.guest_name ?? "?"}
+                          seed={p.user_id ?? p.id}
+                          className="h-6 w-6 text-[9px] ring-2 ring-white"
+                        />
+                      ))}
+                    </div>
+                    <div className="mt-2 h-1 overflow-hidden rounded-full bg-surface">
+                      <div
+                        className="h-full rounded-full bg-primary"
+                        style={{ width: `${due ? Math.round((paid / due) * 100) : 100}%` }}
+                      />
+                    </div>
+                    {mine && mine.user_id !== e.creator_id && (
+                      <p className="mt-1.5 text-[11px] font-semibold text-primary">
+                        Your share {formatMoney(mine.amount_due_cents, e.currency)}
+                      </p>
+                    )}
+                  </Link>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {activity.length > 0 && (
+          <div className="mt-6">
+            <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-3">
+              Recent activity
+            </p>
+            <div className="rounded-2xl border border-border bg-white divide-y divide-border">
+              {activity.map((a) => (
+                <Link
+                  key={a.key}
+                  to="/expense/$id"
+                  params={{ id: a.expenseId }}
+                  className="flex items-center gap-3 px-3 py-2.5"
+                >
+                  <span
+                    className={`h-2 w-2 shrink-0 rounded-full ${a.key.startsWith("p:") ? "bg-success" : "bg-primary"}`}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm text-navy">{a.text}</p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {relativeDay(a.at)} · {timeOfDay(a.at)}
+                    </p>
+                  </div>
+                  <span className="text-sm font-semibold text-navy">{a.amount}</span>
+                </Link>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Members */}
         <div className="mt-6">
           <div className="flex items-center justify-between mb-3">
@@ -168,6 +301,7 @@ function GroupDetail() {
             )}
           </div>
           {adding && <AddMember groupId={id} onDone={() => setAdding(false)} />}
+          <FieldError error={removeMember.error} />
           <div className="space-y-2">
             {members.length === 0 && (
               <p className="text-xs text-muted-foreground">No guests have joined yet.</p>
@@ -190,6 +324,16 @@ function GroupDetail() {
                         (bal > 0 ? " · owes you" : bal < 0 ? " · you owe" : " · settled")}
                     </p>
                   </div>
+                  {isAdmin && !restaurant && m.user_id !== me && bal === 0 && (
+                    <button
+                      onClick={() => removeMember.mutate({ groupId: id, userId: m.user_id })}
+                      disabled={removeMember.isPending}
+                      aria-label={`Remove ${name}`}
+                      className="h-8 w-8 rounded-full flex items-center justify-center text-muted-foreground disabled:opacity-50"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  )}
                   {m.user_id !== me && !restaurant && bal !== 0 && (
                     <span
                       className={`text-sm font-bold ${bal > 0 ? "text-success" : "text-destructive"}`}
@@ -207,7 +351,7 @@ function GroupDetail() {
         {/* Timeline */}
         <div className="mt-6">
           <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-3">
-            Expenses
+            All bills
           </p>
           {groupExpenses.length === 0 ? (
             <EmptyState
@@ -317,6 +461,131 @@ function AddMember({ groupId, onDone }: { groupId: string; onDone: () => void })
         </button>
       </div>
       <FieldError error={add.error} />
+    </div>
+  );
+}
+
+const EMOJIS = ["👥", "🏖️", "🏠", "🍽️", "🎉", "✈️", "⚽", "💼", "🎓", "🛒"];
+
+function GroupInfo({
+  group,
+  isAdmin,
+  onClose,
+}: {
+  group: Group;
+  isAdmin: boolean;
+  onClose: () => void;
+}) {
+  const nav = useNavigate();
+  const update = useUpdateGroup();
+  const leave = useLeaveGroup();
+  const del = useDeleteGroup();
+  const [name, setName] = useState(group.name);
+  const [emoji, setEmoji] = useState(group.emoji);
+  const [description, setDescription] = useState(group.description ?? "");
+  const [confirm, setConfirm] = useState<"leave" | "delete" | null>(null);
+  const changed =
+    name !== group.name || emoji !== group.emoji || description !== (group.description ?? "");
+
+  return (
+    <div className="mb-4 rounded-3xl border border-border bg-white p-4">
+      <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+        Group info
+      </p>
+      {isAdmin ? (
+        <>
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            {EMOJIS.map((x) => (
+              <button
+                key={x}
+                onClick={() => setEmoji(x)}
+                aria-label={`Use ${x}`}
+                className={`h-9 w-9 rounded-xl text-lg ${emoji === x ? "bg-accent ring-2 ring-primary" : "bg-surface"}`}
+              >
+                {x}
+              </button>
+            ))}
+          </div>
+          <input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            aria-label="Group name"
+            className="mt-3 h-11 w-full rounded-xl border border-border bg-surface px-3 text-sm font-semibold text-navy outline-none focus:border-primary"
+          />
+          <textarea
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="What is this group for? (optional)"
+            aria-label="Group description"
+            rows={2}
+            className="mt-2 w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-navy outline-none focus:border-primary"
+          />
+          <button
+            onClick={() =>
+              update.mutate({ groupId: group.id, name, emoji, description }, { onSuccess: onClose })
+            }
+            disabled={!changed || !name.trim() || update.isPending}
+            className="mt-2 h-10 w-full rounded-xl payro-gradient text-sm font-semibold text-white disabled:opacity-50"
+          >
+            {update.isPending ? "Saving…" : "Save"}
+          </button>
+          <FieldError error={update.error} />
+        </>
+      ) : (
+        <p className="mt-2 text-sm text-navy">{group.description || "No description yet."}</p>
+      )}
+
+      <div className="mt-4 space-y-2 border-t border-border pt-3">
+        {confirm ? (
+          <>
+            <p className="text-sm font-semibold text-navy">
+              {confirm === "leave" ? "Leave this group?" : "Delete this group for everyone?"}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {confirm === "leave"
+                ? "You can only leave once you have nothing left to pay or collect here."
+                : "Only possible when no bill is still open. Settled bills stay visible to the people on them."}
+            </p>
+            <div className="flex gap-2">
+              <button
+                onClick={() => setConfirm(null)}
+                className="h-10 flex-1 rounded-xl border border-border text-sm font-semibold text-navy"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() =>
+                  (confirm === "leave" ? leave : del).mutate(group.id, {
+                    onSuccess: () => nav({ to: "/groups" }),
+                  })
+                }
+                disabled={leave.isPending || del.isPending}
+                className="h-10 flex-1 rounded-xl bg-destructive text-sm font-semibold text-white disabled:opacity-60"
+              >
+                {confirm === "leave" ? "Leave" : "Delete"}
+              </button>
+            </div>
+            <FieldError error={leave.error ?? del.error} />
+          </>
+        ) : (
+          <>
+            <button
+              onClick={() => setConfirm("leave")}
+              className="flex w-full items-center gap-2 text-sm font-semibold text-navy"
+            >
+              <LogOut className="h-4 w-4" /> Leave group
+            </button>
+            {isAdmin && (
+              <button
+                onClick={() => setConfirm("delete")}
+                className="flex w-full items-center gap-2 text-sm font-semibold text-destructive"
+              >
+                <Trash2 className="h-4 w-4" /> Delete group
+              </button>
+            )}
+          </>
+        )}
+      </div>
     </div>
   );
 }

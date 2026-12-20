@@ -28,6 +28,7 @@ export type Group = {
   id: string;
   name: string;
   emoji: string;
+  description?: string | null;
   created_by: string;
   created_at: string;
   group_members: GroupMember[];
@@ -105,6 +106,7 @@ export type Payment = {
   currency: string;
   provider: "mpesa" | "airtel" | "mtn" | "card" | "cash";
   provider_ref: string | null;
+  note?: string | null;
   status: string;
   created_at: string;
   expenses: { merchant: string; creator_id: string } | null;
@@ -216,6 +218,8 @@ export const keys = {
   payments: ["payments"] as const,
   notifications: ["notifications"] as const,
   restaurantSessions: ["restaurant-sessions"] as const,
+  reminders: ["reminders"] as const,
+  friends: ["friends"] as const,
 };
 
 /** A group that a restaurant runs: guests join it, only the restaurant adds bills to it. */
@@ -678,4 +682,258 @@ export async function getAccessToken(): Promise<string> {
   const { data } = await db().auth.getSession();
   if (!data.session) throw new Error("Your session expired. Please sign in again.");
   return data.session.access_token;
+}
+
+// ---------------------------------------------------------------------------
+// Reminders
+// ---------------------------------------------------------------------------
+export type Reminder = {
+  id: string;
+  participant_id: string;
+  expense_id: string;
+  from_user: string;
+  to_user: string;
+  amount_cents: number;
+  created_at: string;
+  expenses: { merchant: string; currency: string } | null;
+  sender: ProfileLite | null;
+  recipient: ProfileLite | null;
+};
+
+/** Reminders I sent or received, newest first. Empty until the database has them. */
+export function useReminders() {
+  return useQuery({
+    queryKey: keys.reminders,
+    queryFn: async () => {
+      const { data, error } = await db()
+        .from("payment_reminders")
+        .select(
+          `*, expenses(merchant, currency), sender:profiles!payment_reminders_from_user_fkey(${PROFILE_LITE}), recipient:profiles!payment_reminders_to_user_fkey(${PROFILE_LITE})`,
+        )
+        .order("created_at", { ascending: false })
+        .limit(100);
+      if (error) return [] as Reminder[];
+      return (data ?? []) as Reminder[];
+    },
+  });
+}
+
+export function useSendReminder() {
+  const invalidate = useInvalidateAll();
+  return useMutation({
+    mutationFn: async (participantId: string) =>
+      unwrap<string>(await db().rpc("send_payment_reminder", { _participant_id: participantId })),
+    onSuccess: invalidate,
+  });
+}
+
+/** Text for reminding someone outside the app (WhatsApp or SMS). */
+export function reminderText(input: {
+  name: string;
+  amountCents: number;
+  currency: string;
+  merchant: string;
+  link?: string;
+}): string {
+  const amount = `${input.currency} ${(input.amountCents / 100).toLocaleString("en-KE", {
+    maximumFractionDigits: 2,
+  })}`;
+  return `Hi ${input.name}, a friendly reminder to pay your ${amount} share for ${input.merchant} on Payro.${
+    input.link ? ` ${input.link}` : ""
+  }`;
+}
+
+// ---------------------------------------------------------------------------
+// Editing and deleting bills
+// ---------------------------------------------------------------------------
+export function useUpdateExpense() {
+  const invalidate = useInvalidateAll();
+  return useMutation({
+    mutationFn: async (input: NewExpenseInput & { id: string }) =>
+      unwrap<string>(
+        await db().rpc("update_expense", {
+          _expense_id: input.id,
+          _expense: input.expense,
+          _items: input.items,
+          _participants: input.participants,
+        }),
+      ),
+    onSuccess: invalidate,
+  });
+}
+
+export function useDeleteExpense() {
+  const invalidate = useInvalidateAll();
+  return useMutation({
+    mutationFn: async (id: string) =>
+      unwrap<null>(await db().rpc("delete_expense", { _expense_id: id })),
+    onSuccess: invalidate,
+  });
+}
+
+/** A bill can be changed while nobody other than its creator has paid anything. */
+export function canEditExpense(e: Expense, me: string): boolean {
+  return (
+    e.creator_id === me &&
+    !e.restaurant_id &&
+    e.expense_participants.every((p) => p.user_id === me || p.amount_paid_cents === 0)
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Groups
+// ---------------------------------------------------------------------------
+export function useUpdateGroup() {
+  const invalidate = useInvalidateAll();
+  return useMutation({
+    mutationFn: async (input: {
+      groupId: string;
+      name: string;
+      emoji?: string;
+      description?: string;
+    }) =>
+      unwrap<null>(
+        await db().rpc("update_group", {
+          _group_id: input.groupId,
+          _name: input.name,
+          _emoji: input.emoji ?? null,
+          _description: input.description ?? null,
+        }),
+      ),
+    onSuccess: invalidate,
+  });
+}
+
+export function useLeaveGroup() {
+  const invalidate = useInvalidateAll();
+  return useMutation({
+    mutationFn: async (groupId: string) =>
+      unwrap<null>(await db().rpc("leave_group", { _group_id: groupId })),
+    onSuccess: invalidate,
+  });
+}
+
+export function useRemoveGroupMember() {
+  const invalidate = useInvalidateAll();
+  return useMutation({
+    mutationFn: async (input: { groupId: string; userId: string }) =>
+      unwrap<null>(
+        await db().rpc("remove_group_member", { _group_id: input.groupId, _user_id: input.userId }),
+      ),
+    onSuccess: invalidate,
+  });
+}
+
+export function useDeleteGroup() {
+  const invalidate = useInvalidateAll();
+  return useMutation({
+    mutationFn: async (groupId: string) =>
+      unwrap<null>(await db().rpc("delete_group", { _group_id: groupId })),
+    onSuccess: invalidate,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Friends
+// ---------------------------------------------------------------------------
+export type Friend = {
+  id: string;
+  name: string;
+  phone: string | null;
+  /** Added as a friend, rather than only met through a group or bill. */
+  added: boolean;
+  /** Positive = they owe me, negative = I owe them. */
+  net: number;
+};
+
+/** Friends I added, plus everyone I've shared a group or bill with. */
+export function useFriends() {
+  const me = getStoredSession()?.userId ?? "";
+  const groups = useGroups();
+  const expenses = useExpenses();
+  const added = useQuery({
+    queryKey: keys.friends,
+    queryFn: async () => {
+      const { data, error } = await db()
+        .from("friendships")
+        .select(
+          `user_id, friend_id, friend:profiles!friendships_friend_id_fkey(${PROFILE_LITE}), owner:profiles!friendships_user_id_fkey(${PROFILE_LITE})`,
+        );
+      if (error) return [] as ProfileLite[];
+      return (data ?? []).map((row) => {
+        const r = row as unknown as {
+          user_id: string;
+          friend: ProfileLite | null;
+          owner: ProfileLite | null;
+        };
+        return (r.user_id === me ? r.friend : r.owner) as ProfileLite;
+      });
+    },
+  });
+  const map = new Map<string, Friend>();
+  const put = (p: ProfileLite | null | undefined, isAdded: boolean) => {
+    if (!p || p.id === me) return;
+    const row = map.get(p.id) ?? {
+      id: p.id,
+      name: personName(p) ?? "Payro user",
+      phone: p.phone,
+      added: false,
+      net: 0,
+    };
+    row.added ||= isAdded;
+    map.set(p.id, row);
+  };
+  for (const p of added.data ?? []) put(p, true);
+  for (const g of groups.data ?? []) for (const m of g.group_members) put(m.profiles, false);
+  for (const e of expenses.data ?? []) {
+    put(e.creator, false);
+    for (const p of e.expense_participants) put(p.profiles, false);
+  }
+  for (const b of balancesByPerson(expenses.data ?? [], me)) {
+    const row = map.get(b.key);
+    if (row) row.net = b.net;
+  }
+  return {
+    isLoading: added.isLoading || groups.isLoading || expenses.isLoading,
+    error: groups.error ?? expenses.error,
+    data: [...map.values()].sort((a, b) => a.name.localeCompare(b.name)),
+  };
+}
+
+export function useAddFriend() {
+  const invalidate = useInvalidateAll();
+  return useMutation({
+    mutationFn: async (phone: string) =>
+      unwrap<string>(await db().rpc("add_friend_by_phone", { _phone: phone })),
+    onSuccess: invalidate,
+  });
+}
+
+export function useRemoveFriend() {
+  const invalidate = useInvalidateAll();
+  return useMutation({
+    mutationFn: async (friendId: string) =>
+      unwrap<null>(await db().rpc("remove_friend", { _friend_id: friendId })),
+    onSuccess: invalidate,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Payment notes and account deletion
+// ---------------------------------------------------------------------------
+export function useSetPaymentNote() {
+  const invalidate = useInvalidateAll();
+  return useMutation({
+    mutationFn: async (input: { paymentId: string; note: string }) =>
+      unwrap<null>(
+        await db().rpc("set_payment_note", { _payment_id: input.paymentId, _note: input.note }),
+      ),
+    onSuccess: invalidate,
+  });
+}
+
+export function useDeleteAccount() {
+  return useMutation({
+    mutationFn: async () => unwrap<null>(await db().rpc("delete_my_account")),
+  });
 }

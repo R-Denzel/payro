@@ -87,6 +87,16 @@ export async function completeOAuthSignIn(code: string): Promise<AuthSession> {
 
 // Caches the signed-in user's profile locally; guards read it synchronously.
 async function startSession(userId: string, phone: string): Promise<AuthSession> {
+  // A deleted account must not sign back in. (Separate query: the column may not exist yet.)
+  const { data: gone } = await getSupabase()!
+    .from("profiles")
+    .select("deleted_at")
+    .eq("id", userId)
+    .maybeSingle();
+  if ((gone as { deleted_at?: string | null } | null)?.deleted_at) {
+    await getSupabase()!.auth.signOut();
+    throw new Error("This Payro account was deleted.");
+  }
   const { data: profile } = await getSupabase()!
     .from("profiles")
     .select("full_name, phone, country, currency")
