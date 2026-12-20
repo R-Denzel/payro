@@ -9,11 +9,13 @@ import {
   outstanding,
   personName,
   useExpenses,
-  useInitiatePayHeroPayment,
-  usePayHeroPaymentStatus,
+  useOnlinePaymentStatus,
   useRecordPayment,
+  useRestaurantPaymentOptions,
   useRestaurantSessions,
   useSetPaymentNote,
+  useStartOnlinePayment,
+  type OnlineMethod,
   type PaymentProvider,
 } from "@/lib/data";
 import { formatMoney } from "@/lib/money";
@@ -22,9 +24,13 @@ import { requireProfileComplete } from "@/lib/route-guards";
 export const Route = createFileRoute("/pay")({
   ssr: false,
   beforeLoad: requireProfileComplete,
-  validateSearch: (search: Record<string, unknown>): { share?: string; group?: string } => ({
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { share?: string; group?: string; payment?: string } => ({
     share: typeof search.share === "string" ? search.share : undefined,
     group: typeof search.group === "string" ? search.group : undefined,
+    // Set when the card payment page sends the guest back.
+    payment: typeof search.payment === "string" ? search.payment : undefined,
   }),
   component: Pay,
 });
@@ -42,6 +48,23 @@ const methods: {
   { id: "cash", name: "Cash", sub: "Paid in person", color: "bg-navy", initial: "C" },
 ];
 
+// Paying a restaurant: each method says what happens next.
+const restaurantMethods: Record<
+  PaymentProvider,
+  { name: string; sub: string; color: string; initial: string }
+> = {
+  mpesa: { name: "M-Pesa", sub: "Prompt on your phone", color: "bg-emerald-600", initial: "M" },
+  card: { name: "Card", sub: "Visa or Mastercard", color: "bg-sky-700", initial: "C" },
+  mtn: { name: "MTN MoMo", sub: "Prompt on your phone", color: "bg-yellow-500", initial: "M" },
+  airtel: { name: "Airtel Money", sub: "Prompt on your phone", color: "bg-red-600", initial: "A" },
+  cash: { name: "Cash", sub: "Pay at the counter", color: "bg-navy", initial: "$" },
+};
+const PHONE_HINT: Partial<Record<PaymentProvider, { label: string; placeholder: string }>> = {
+  mpesa: { label: "M-Pesa phone number", placeholder: "0712 345 678" },
+  mtn: { label: "MTN MoMo phone number", placeholder: "0772 123 456" },
+  airtel: { label: "Airtel Money phone number", placeholder: "0752 123 456" },
+};
+
 function Pay() {
   const me = currentUserId();
   const search = Route.useSearch();
@@ -50,17 +73,16 @@ function Pay() {
   const expenses = useExpenses();
   const restaurantSessions = useRestaurantSessions();
   const record = useRecordPayment();
-  const initiatePayHero = useInitiatePayHeroPayment();
+  const startOnline = useStartOnlinePayment();
   const [selected, setSelected] = useState<string | null>(search.share ?? null);
   const [method, setMethod] = useState<PaymentProvider>("mpesa");
+  const [restaurantMethod, setRestaurantMethod] = useState<PaymentProvider | null>(null);
   const [reference, setReference] = useState("");
   const [phoneNumber, setPhoneNumber] = useState("");
   const [pendingPayment, setPendingPayment] = useState<{
     id: string;
-    amount: number;
-    to: string;
-    currency: string;
-  } | null>(null);
+    method: PaymentProvider;
+  } | null>(search.payment ? { id: search.payment, method: "card" } : null);
   const [done, setDone] = useState<{
     id: string;
     amount: number;
@@ -69,16 +91,17 @@ function Pay() {
     method: PaymentProvider;
     reference?: string;
   } | null>(null);
-  const payHeroStatus = usePayHeroPaymentStatus(pendingPayment?.id ?? null);
+  const online = useOnlinePaymentStatus(pendingPayment?.id ?? null);
+  const onlineStatus = online.data?.status;
   useEffect(() => {
-    if (payHeroStatus.data === "success") {
+    if (onlineStatus === "success") {
       void Promise.all([
         queryClient.invalidateQueries({ queryKey: ["expenses"] }),
         queryClient.invalidateQueries({ queryKey: ["payments"] }),
         queryClient.invalidateQueries({ queryKey: ["notifications"] }),
       ]);
     }
-  }, [payHeroStatus.data, queryClient]);
+  }, [onlineStatus, queryClient]);
 
   // Shares I owe to other people. From a group's "Settle up", only that group's.
   // A restaurant bill is owed to the restaurant itself, not to the staff account that added it.
@@ -97,7 +120,7 @@ function Pay() {
               (fromRestaurant ? session?.restaurant_name : undefined) ??
               personName(e.creator) ??
               "Someone",
-            // Restaurant bills are paid to the restaurant itself (PayHero needs restaurant_id).
+            // Restaurant bills are paid to the restaurant itself, through IntaSend or in cash.
             isRestaurant: Boolean(e.restaurant_id),
             amount: outstanding(p),
           };
@@ -105,28 +128,49 @@ function Pay() {
     );
   const backTo = search.group ? `/groups/${search.group}` : "/home";
   const debt = debts.find((d) => d.participant.id === selected) ?? null;
+  const options = useRestaurantPaymentOptions(debt?.isRestaurant ? debt.participant.id : null);
+  const offered = options.data?.methods ?? [];
+  // A restaurant bill outside a session still shows the restaurant, not the staff member.
+  const payee = (debt?.isRestaurant && options.data?.restaurant_name) || debt?.to || "";
+  const chosen: PaymentProvider | null =
+    restaurantMethod && offered.includes(restaurantMethod)
+      ? restaurantMethod
+      : (offered[0] ?? null);
 
   const confirmation =
     done ??
-    (payHeroStatus.data === "success" && pendingPayment
-      ? { ...pendingPayment, method: "mpesa" as PaymentProvider, reference: undefined }
+    (onlineStatus === "success" && pendingPayment && online.data
+      ? {
+          id: pendingPayment.id,
+          amount: online.data.amountCents,
+          to: online.data.to ?? "the restaurant",
+          currency: online.data.currency,
+          method: online.data.method,
+          reference: undefined,
+          confirmed: true,
+        }
       : null);
   if (confirmation)
     return <PaymentReceipt payment={confirmation} onDone={() => nav({ to: backTo })} />;
 
-  if (pendingPayment)
+  if (pendingPayment) {
+    const name = restaurantMethods[online.data?.method ?? pendingPayment.method].name;
+    const isCard = (online.data?.method ?? pendingPayment.method) === "card";
     return (
       <MobileFrame showNav={false}>
-        <TopBar back="/home" title="M-Pesa payment" />
+        <TopBar back="/home" title={`${name} payment`} />
         <div className="px-6 py-8 text-center">
-          {payHeroStatus.data === "failed" || payHeroStatus.data === "cancelled" ? (
+          {onlineStatus === "failed" || onlineStatus === "cancelled" ? (
             <>
               <h2 className="text-xl font-bold text-navy">Payment was not completed</h2>
               <p className="mt-2 text-sm text-muted-foreground">
-                No payment was recorded. Return to the bill to try again.
+                No money was taken and nothing was recorded. You can try again.
               </p>
               <button
-                onClick={() => setPendingPayment(null)}
+                onClick={() => {
+                  setPendingPayment(null);
+                  if (search.payment) nav({ to: "/pay", search: { share: search.share } });
+                }}
                 className="mt-6 w-full h-14 rounded-2xl payro-gradient text-white font-semibold"
               >
                 Back to bill
@@ -134,16 +178,21 @@ function Pay() {
             </>
           ) : (
             <>
-              <div className="mx-auto h-16 w-16 rounded-full bg-emerald-50 flex items-center justify-center text-2xl">
-                M
+              <div className="mx-auto h-16 w-16 rounded-full bg-emerald-50 flex items-center justify-center text-2xl font-bold text-emerald-700">
+                {name.charAt(0)}
               </div>
-              <h2 className="mt-5 text-xl font-bold text-navy">Check your phone</h2>
+              <h2 className="mt-5 text-xl font-bold text-navy">
+                {isCard ? "Confirming your card payment" : "Check your phone"}
+              </h2>
               <p className="mt-2 text-sm text-muted-foreground">
-                Approve the M-Pesa prompt for{" "}
-                {formatMoney(pendingPayment.amount, pendingPayment.currency)}. The payment will go
-                to {pendingPayment.to}'s restaurant Till or Paybill.
+                {isCard
+                  ? "We're waiting for the card payment to be confirmed. This usually takes a few seconds."
+                  : `Approve the ${name} prompt on your phone and enter your PIN.`}
+                {online.data?.amountCents
+                  ? ` Amount: ${formatMoney(online.data.amountCents, online.data.currency)}${online.data.to ? ` to ${online.data.to}` : ""}.`
+                  : ""}
               </p>
-              <p className="mt-4 text-xs text-muted-foreground">Waiting for M-Pesa confirmation…</p>
+              <p className="mt-4 text-xs text-muted-foreground">Waiting for confirmation…</p>
               <button
                 onClick={() => nav({ to: "/home" })}
                 className="mt-6 w-full h-14 rounded-2xl border border-border bg-white font-semibold text-navy"
@@ -155,6 +204,7 @@ function Pay() {
         </div>
       </MobileFrame>
     );
+  }
 
   return (
     <MobileFrame showNav={false}>
@@ -213,9 +263,9 @@ function Pay() {
                 {formatMoney(debt.amount, debt.expense.currency)}
               </p>
               <div className="mt-3 flex items-center justify-center gap-2">
-                <Avatar name={debt.to} seed={debt.expense.creator_id} className="h-8 w-8 text-xs" />
+                <Avatar name={payee} seed={debt.expense.creator_id} className="h-8 w-8 text-xs" />
                 <p className="text-sm text-navy">
-                  to <span className="font-semibold">{debt.to}</span> · {debt.expense.merchant}
+                  to <span className="font-semibold">{payee}</span> · {debt.expense.merchant}
                 </p>
               </div>
               <p className="mt-2 text-xs text-muted-foreground">
@@ -240,138 +290,245 @@ function Pay() {
             </div>
 
             {debt.isRestaurant ? (
-              <div className="mt-4 rounded-2xl bg-emerald-50 border border-emerald-100 p-3 flex gap-2 text-xs text-emerald-900">
-                <Info className="h-4 w-4 shrink-0 mt-0.5" />
-                {debt.expense.currency === "KES"
-                  ? `You pay ${debt.to} directly. Payro sends an M-Pesa prompt to your phone, and a confirmed payment goes straight to the restaurant's Till or Paybill.`
-                  : `You pay ${debt.to} directly. Paying ${debt.expense.currency} bills in the app isn't available yet, so pay the restaurant at the counter.`}
-              </div>
-            ) : (
-              <div className="mt-4 rounded-2xl bg-sky-50 border border-sky-100 p-3 flex gap-2 text-xs text-sky-900">
-                <Info className="h-4 w-4 shrink-0 mt-0.5" />
-                Send the money with your usual app, then record it here. Payro doesn't move money
-                yet.
-              </div>
-            )}
-
-            <p className="mt-6 text-xs uppercase tracking-wider text-muted-foreground font-semibold mb-3">
-              {debt.isRestaurant ? "Pay with" : "How did you pay?"}
-            </p>
-            <div className="space-y-2">
-              {methods
-                .filter((m) => !debt.isRestaurant || m.id === "mpesa")
-                .map((m) => {
-                  const on = debt.isRestaurant ? m.id === "mpesa" : method === m.id;
-                  return (
-                    <button
-                      key={m.id}
-                      onClick={() => setMethod(m.id)}
-                      className={`w-full flex items-center gap-3 p-3 rounded-2xl border transition ${on ? "border-primary bg-accent" : "border-border bg-white"}`}
-                    >
-                      <div
-                        className={`h-11 w-11 rounded-xl ${m.color} flex items-center justify-center text-white font-bold`}
-                      >
-                        {m.initial}
-                      </div>
-                      <div className="flex-1 text-left">
-                        <p className="text-sm font-semibold text-navy">{m.name}</p>
-                        <p className="text-xs text-muted-foreground">{m.sub}</p>
-                      </div>
-                      <div
-                        className={`h-5 w-5 rounded-full border-2 ${on ? "border-primary bg-primary" : "border-border"} flex items-center justify-center`}
-                      >
-                        {on && <Check className="h-3 w-3 text-white" strokeWidth={3} />}
-                      </div>
-                    </button>
-                  );
-                })}
-            </div>
-
-            {debt.isRestaurant ? (
-              <>
-                <label className="mt-3 block text-sm font-medium text-navy" htmlFor="payhero-phone">
-                  M-Pesa phone number
-                </label>
-                <input
-                  id="payhero-phone"
-                  type="tel"
-                  required
-                  value={phoneNumber}
-                  onChange={(e) => setPhoneNumber(e.target.value)}
-                  placeholder="0712 345 678"
-                  autoComplete="tel"
-                  className="mt-2 w-full h-12 rounded-xl border border-border bg-surface px-3 text-sm font-medium outline-none focus:border-primary"
-                />
-                {debt.amount % 100 !== 0 && (
-                  <p className="mt-2 text-xs text-destructive">
-                    M-Pesa STK Push accepts whole-shilling amounts. Ask the restaurant to adjust
-                    this share.
-                  </p>
-                )}
-              </>
-            ) : (
-              method !== "cash" && (
-                <input
-                  value={reference}
-                  onChange={(e) => setReference(e.target.value.toUpperCase())}
-                  placeholder="Transaction code (optional), e.g. SLK4H7XQ2P"
-                  className="mt-3 w-full h-12 rounded-xl border border-border bg-surface px-3 text-sm font-medium outline-none focus:border-primary"
-                />
-              )
-            )}
-
-            <FieldError error={debt.isRestaurant ? initiatePayHero.error : record.error} />
-            <button
-              onClick={() => {
-                if (debt.isRestaurant) {
-                  initiatePayHero.mutate(
-                    { participantId: debt.participant.id, phoneNumber },
+              <RestaurantPay
+                debt={{ ...debt, to: payee }}
+                loading={options.isLoading}
+                error={options.error}
+                offered={offered}
+                chosen={chosen}
+                onChoose={setRestaurantMethod}
+                phoneNumber={phoneNumber}
+                onPhone={setPhoneNumber}
+                starting={startOnline.isPending}
+                startError={startOnline.error}
+                onPay={(m) =>
+                  startOnline.mutate(
                     {
-                      onSuccess: (id) =>
-                        setPendingPayment({
-                          id,
-                          amount: debt.amount,
-                          to: debt.to,
-                          currency: debt.expense.currency,
-                        }),
+                      participantId: debt.participant.id,
+                      method: m,
+                      phoneNumber: m === "card" ? undefined : phoneNumber,
+                      returnUrl:
+                        m === "card"
+                          ? `${window.location.origin}/pay?share=${debt.participant.id}`
+                          : undefined,
                     },
-                  );
-                  return;
+                    {
+                      onSuccess: ({ paymentId, checkoutUrl }) => {
+                        if (checkoutUrl) window.location.assign(checkoutUrl);
+                        else setPendingPayment({ id: paymentId, method: m });
+                      },
+                    },
+                  )
                 }
-                record.mutate(
-                  { participantId: debt.participant.id, provider: method, reference },
-                  {
-                    onSuccess: (id) =>
-                      setDone({
-                        id,
-                        amount: debt.amount,
-                        to: debt.to,
-                        currency: debt.expense.currency,
-                        method,
-                        reference: reference || undefined,
-                      }),
-                  },
-                );
-              }}
-              disabled={
-                record.isPending ||
-                initiatePayHero.isPending ||
-                (debt.isRestaurant && (debt.amount % 100 !== 0 || debt.expense.currency !== "KES"))
-              }
-              className="mt-6 w-full h-14 rounded-2xl payro-gradient text-white font-semibold shadow-glow active:scale-[0.99] transition disabled:opacity-60"
-            >
-              {initiatePayHero.isPending
-                ? "Starting payment…"
-                : record.isPending
-                  ? "Recording…"
-                  : debt.isRestaurant
-                    ? "Send M-Pesa prompt"
-                    : "Record payment"}
-            </button>
+                onBack={() => nav({ to: backTo })}
+              />
+            ) : (
+              <>
+                <div className="mt-4 rounded-2xl bg-sky-50 border border-sky-100 p-3 flex gap-2 text-xs text-sky-900">
+                  <Info className="h-4 w-4 shrink-0 mt-0.5" />
+                  Send the money with your usual app, then record it here. Payro doesn't move money
+                  between friends.
+                </div>
+                <p className="mt-6 text-xs uppercase tracking-wider text-muted-foreground font-semibold mb-3">
+                  How did you pay?
+                </p>
+                <div className="space-y-2">
+                  {methods.map((m) => (
+                    <MethodRow
+                      key={m.id}
+                      on={method === m.id}
+                      onClick={() => setMethod(m.id)}
+                      {...m}
+                    />
+                  ))}
+                </div>
+                {method !== "cash" && (
+                  <input
+                    value={reference}
+                    onChange={(e) => setReference(e.target.value.toUpperCase())}
+                    placeholder="Transaction code (optional), e.g. SLK4H7XQ2P"
+                    className="mt-3 w-full h-12 rounded-xl border border-border bg-surface px-3 text-sm font-medium outline-none focus:border-primary"
+                  />
+                )}
+                <FieldError error={record.error} />
+                <button
+                  onClick={() =>
+                    record.mutate(
+                      { participantId: debt.participant.id, provider: method, reference },
+                      {
+                        onSuccess: (id) =>
+                          setDone({
+                            id,
+                            amount: debt.amount,
+                            to: debt.to,
+                            currency: debt.expense.currency,
+                            method,
+                            reference: reference || undefined,
+                          }),
+                      },
+                    )
+                  }
+                  disabled={record.isPending}
+                  className="mt-6 w-full h-14 rounded-2xl payro-gradient text-white font-semibold shadow-glow active:scale-[0.99] transition disabled:opacity-60"
+                >
+                  {record.isPending ? "Recording…" : "Record payment"}
+                </button>
+              </>
+            )}
           </>
         )}
       </div>
     </MobileFrame>
+  );
+}
+
+function MethodRow({
+  on,
+  onClick,
+  name,
+  sub,
+  color,
+  initial,
+}: {
+  on: boolean;
+  onClick: () => void;
+  name: string;
+  sub: string;
+  color: string;
+  initial: string;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      aria-pressed={on}
+      className={`w-full flex items-center gap-3 p-3 rounded-2xl border transition ${on ? "border-primary bg-accent" : "border-border bg-white"}`}
+    >
+      <div
+        className={`h-11 w-11 rounded-xl ${color} flex items-center justify-center text-white font-bold`}
+      >
+        {initial}
+      </div>
+      <div className="flex-1 text-left">
+        <p className="text-sm font-semibold text-navy">{name}</p>
+        <p className="text-xs text-muted-foreground">{sub}</p>
+      </div>
+      <div
+        className={`h-5 w-5 rounded-full border-2 ${on ? "border-primary bg-primary" : "border-border"} flex items-center justify-center`}
+      >
+        {on && <Check className="h-3 w-3 text-white" strokeWidth={3} />}
+      </div>
+    </button>
+  );
+}
+
+/** Paying a restaurant: methods it takes for this bill's currency, then a prompt, a card page or cash. */
+function RestaurantPay({
+  debt,
+  loading,
+  error,
+  offered,
+  chosen,
+  onChoose,
+  phoneNumber,
+  onPhone,
+  starting,
+  startError,
+  onPay,
+  onBack,
+}: {
+  debt: { to: string; amount: number; expense: { currency: string } };
+  loading: boolean;
+  error: unknown;
+  offered: PaymentProvider[];
+  chosen: PaymentProvider | null;
+  onChoose: (m: PaymentProvider) => void;
+  phoneNumber: string;
+  onPhone: (v: string) => void;
+  starting: boolean;
+  startError: unknown;
+  onPay: (m: OnlineMethod) => void;
+  onBack: () => void;
+}) {
+  if (loading) return <Loading />;
+  if (error) return <ErrorNote error={error} />;
+  const onlineOnly = offered.filter((m) => m !== "cash");
+  const phone = chosen ? PHONE_HINT[chosen] : undefined;
+  const wholeOnly = chosen !== "card" && chosen !== "cash" && debt.amount % 100 !== 0;
+  return (
+    <>
+      <div className="mt-4 rounded-2xl bg-emerald-50 border border-emerald-100 p-3 flex gap-2 text-xs text-emerald-900">
+        <Info className="h-4 w-4 shrink-0 mt-0.5" />
+        {onlineOnly.length
+          ? `You pay ${debt.to} directly. Your share is marked paid as soon as the payment is confirmed.`
+          : `${debt.to} doesn't take payments in the app yet. Pay at the counter and they'll mark your share paid.`}
+      </div>
+      <p className="mt-6 text-xs uppercase tracking-wider text-muted-foreground font-semibold mb-3">
+        Pay with
+      </p>
+      <div className="space-y-2">
+        {offered.map((id) => (
+          <MethodRow
+            key={id}
+            on={chosen === id}
+            onClick={() => onChoose(id)}
+            {...restaurantMethods[id]}
+          />
+        ))}
+      </div>
+      {phone && (
+        <>
+          <label className="mt-3 block text-sm font-medium text-navy" htmlFor="pay-phone">
+            {phone.label}
+          </label>
+          <input
+            id="pay-phone"
+            type="tel"
+            value={phoneNumber}
+            onChange={(e) => onPhone(e.target.value)}
+            placeholder={phone.placeholder}
+            autoComplete="tel"
+            className="mt-2 w-full h-12 rounded-xl border border-border bg-surface px-3 text-sm font-medium outline-none focus:border-primary"
+          />
+        </>
+      )}
+      {wholeOnly && (
+        <p className="mt-2 text-xs text-destructive">
+          Mobile money takes whole amounts. Ask the restaurant to round this share, or pay by
+          another method.
+        </p>
+      )}
+      {chosen === "cash" ? (
+        <>
+          <div className="mt-4 rounded-2xl border border-border bg-white p-4 text-sm text-navy">
+            Pay {formatMoney(debt.amount, debt.expense.currency)} at the counter and tell them your
+            name. The restaurant marks your share paid in Payro, and you'll get a notification.
+          </div>
+          <button
+            onClick={onBack}
+            className="mt-6 w-full h-14 rounded-2xl border border-border bg-white font-semibold text-navy"
+          >
+            Done
+          </button>
+        </>
+      ) : (
+        chosen && (
+          <>
+            <FieldError error={startError} />
+            <button
+              onClick={() => onPay(chosen as OnlineMethod)}
+              disabled={starting || wholeOnly || (Boolean(phone) && !phoneNumber.trim())}
+              className="mt-6 w-full h-14 rounded-2xl payro-gradient text-white font-semibold shadow-glow active:scale-[0.99] transition disabled:opacity-60"
+            >
+              {starting
+                ? "Starting payment…"
+                : chosen === "card"
+                  ? `Pay ${formatMoney(debt.amount, debt.expense.currency)} by card`
+                  : `Send ${restaurantMethods[chosen].name} prompt`}
+            </button>
+          </>
+        )
+      )}
+    </>
   );
 }
 
@@ -395,6 +552,8 @@ function PaymentReceipt({
     currency: string;
     method: PaymentProvider;
     reference?: string;
+    /** Confirmed by the payment provider, not just recorded by hand. */
+    confirmed?: boolean;
   };
   onDone: () => void;
 }) {
@@ -402,7 +561,7 @@ function PaymentReceipt({
   const [note, setNoteText] = useState("");
   const [saved, setSaved] = useState(false);
   const [at] = useState(() => new Date());
-  const confirmedByProvider = payment.method === "mpesa" && !payment.reference;
+  const confirmedByProvider = Boolean(payment.confirmed);
   const rows: [string, string][] = [
     ["Paid to", payment.to],
     ["Method", METHOD_NAME[payment.method]],
@@ -433,7 +592,7 @@ function PaymentReceipt({
           </p>
           <p className="mt-1 text-xs text-muted-foreground">
             {confirmedByProvider
-              ? "M-Pesa confirmed this payment. They've been notified."
+              ? `${METHOD_NAME[payment.method]} confirmed this payment. ${payment.to} has been notified.`
               : "Recorded by you. They've been notified."}
           </p>
         </div>
