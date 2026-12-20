@@ -1,6 +1,19 @@
 import { Link, useRouterState } from "@tanstack/react-router";
-import { Home, Users, Activity, User, Plus, ChartColumn, Wallet, Bell } from "lucide-react";
-import type { ReactNode } from "react";
+import {
+  Home,
+  Users,
+  Activity,
+  User,
+  Plus,
+  ChartColumn,
+  Wallet,
+  Bell,
+  ScanLine,
+  Keyboard,
+  HandCoins,
+  X,
+} from "lucide-react";
+import { useState, type ReactNode } from "react";
 
 export function PayroLogo({ className = "" }: { className?: string }) {
   return (
@@ -142,19 +155,23 @@ function BottomNav() {
     );
   };
   const tabs = NAV.filter((n) => !("desktopOnly" in n));
+  const [sheet, setSheet] = useState(false);
   return (
     <div className="lg:hidden absolute bottom-0 left-0 right-0 z-30">
+      {sheet && <AddSheet onClose={() => setSheet(false)} />}
       <div className="bg-white/85 backdrop-blur-xl border-t border-black/[0.06] shadow-[0_-8px_30px_-12px_rgba(15,23,42,0.12)] px-2 pt-2.5 pb-[calc(env(safe-area-inset-bottom)_+_0.5rem)]">
         <div className="flex items-end max-w-[640px] mx-auto">
           {tabs.slice(0, 2).map(item)}
           <div className="flex-1 flex justify-center">
-            <Link
-              to="/expense/new"
-              aria-label="New expense"
+            <button
+              type="button"
+              onClick={() => setSheet(true)}
+              aria-label="Add a bill"
+              aria-expanded={sheet}
               className="-mt-7 h-14 w-14 rounded-2xl payro-gradient shadow-glow ring-4 ring-white flex items-center justify-center text-white active:scale-95 transition"
             >
               <Plus className="h-6 w-6" strokeWidth={2.5} />
-            </Link>
+            </button>
           </div>
           {tabs.slice(2).map(item)}
         </div>
@@ -200,6 +217,70 @@ export function TopBar({
         {subtitle && <p className="text-xs text-muted-foreground truncate">{subtitle}</p>}
       </div>
       {right}
+    </div>
+  );
+}
+
+const ADD_OPTIONS = [
+  {
+    to: "/scan",
+    icon: ScanLine,
+    title: "Scan a receipt",
+    body: "Take a photo or upload one. AI lists the items for you.",
+  },
+  {
+    to: "/expense/new",
+    icon: Keyboard,
+    title: "Type it in",
+    body: "Enter the amount, or add the items yourself.",
+  },
+  {
+    to: "/request",
+    icon: HandCoins,
+    title: "Request money",
+    body: "Ask one person to pay you back.",
+  },
+] as const;
+
+/** The "+" button's choices: how do you want to add this bill? */
+function AddSheet({ onClose }: { onClose: () => void }) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40" onClick={onClose}>
+      <div
+        role="dialog"
+        aria-label="Add a bill"
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-[520px] rounded-t-3xl bg-white p-5 pb-[calc(env(safe-area-inset-bottom)_+_1.25rem)]"
+      >
+        <div className="mb-3 flex items-center justify-between">
+          <p className="text-base font-bold text-navy">Add a bill</p>
+          <button
+            onClick={onClose}
+            aria-label="Close"
+            className="flex h-9 w-9 items-center justify-center rounded-full bg-surface"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <div className="space-y-2">
+          {ADD_OPTIONS.map((o) => (
+            <Link
+              key={o.to}
+              to={o.to}
+              onClick={onClose}
+              className="flex items-center gap-3 rounded-2xl border border-border p-3.5 active:bg-surface"
+            >
+              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-accent text-primary">
+                <o.icon className="h-5 w-5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-semibold text-navy">{o.title}</p>
+                <p className="text-xs text-muted-foreground">{o.body}</p>
+              </div>
+            </Link>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }

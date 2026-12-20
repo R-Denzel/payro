@@ -19,12 +19,14 @@ import { Route as HospitalityRouteImport } from './routes/hospitality'
 import { Route as NotificationsRouteImport } from './routes/notifications'
 import { Route as OnboardingRouteImport } from './routes/onboarding'
 import { Route as PayRouteImport } from './routes/pay'
+import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as ProfileRouteImport } from './routes/profile'
 import { Route as QrRouteImport } from './routes/qr'
 import { Route as RequestRouteImport } from './routes/request'
 import { Route as RestaurantRouteImport } from './routes/restaurant'
 import { Route as ScanRouteImport } from './routes/scan'
 import { Route as SetupRouteImport } from './routes/setup'
+import { Route as TermsRouteImport } from './routes/terms'
 import { Route as WalletRouteImport } from './routes/wallet'
 import { Route as AuthCallbackRouteImport } from './routes/auth_.callback'
 import { Route as AuthOtpRouteImport } from './routes/auth_.otp'
@@ -105,6 +107,11 @@ const PayRoute = PayRouteImport.update({
   path: '/pay',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PrivacyRoute = PrivacyRouteImport.update({
+  id: '/privacy',
+  path: '/privacy',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ProfileRoute = ProfileRouteImport.update({
   id: '/profile',
   path: '/profile',
@@ -133,6 +140,11 @@ const ScanRoute = ScanRouteImport.update({
 const SetupRoute = SetupRouteImport.update({
   id: '/setup',
   path: '/setup',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TermsRoute = TermsRouteImport.update({
+  id: '/terms',
+  path: '/terms',
   getParentRoute: () => rootRouteImport,
 } as any)
 const WalletRoute = WalletRouteImport.update({
@@ -292,12 +304,14 @@ export interface FileRoutesByFullPath {
   '/notifications': typeof NotificationsRoute
   '/onboarding': typeof OnboardingRoute
   '/pay': typeof PayRoute
+  '/privacy': typeof PrivacyRoute
   '/profile': typeof ProfileRoute
   '/qr': typeof QrRoute
   '/request': typeof RequestRoute
   '/restaurant': typeof RestaurantRouteWithChildren
   '/scan': typeof ScanRoute
   '/setup': typeof SetupRoute
+  '/terms': typeof TermsRoute
   '/wallet': typeof WalletRoute
   '/auth/callback': typeof AuthCallbackRoute
   '/auth/otp': typeof AuthOtpRoute
@@ -337,11 +351,13 @@ export interface FileRoutesByTo {
   '/notifications': typeof NotificationsRoute
   '/onboarding': typeof OnboardingRoute
   '/pay': typeof PayRoute
+  '/privacy': typeof PrivacyRoute
   '/profile': typeof ProfileRoute
   '/qr': typeof QrRoute
   '/request': typeof RequestRoute
   '/scan': typeof ScanRoute
   '/setup': typeof SetupRoute
+  '/terms': typeof TermsRoute
   '/wallet': typeof WalletRoute
   '/auth/callback': typeof AuthCallbackRoute
   '/auth/otp': typeof AuthOtpRoute
@@ -384,12 +400,14 @@ export interface FileRoutesById {
   '/notifications': typeof NotificationsRoute
   '/onboarding': typeof OnboardingRoute
   '/pay': typeof PayRoute
+  '/privacy': typeof PrivacyRoute
   '/profile': typeof ProfileRoute
   '/qr': typeof QrRoute
   '/request': typeof RequestRoute
   '/restaurant': typeof RestaurantRouteWithChildren
   '/scan': typeof ScanRoute
   '/setup': typeof SetupRoute
+  '/terms': typeof TermsRoute
   '/wallet': typeof WalletRoute
   '/auth_/callback': typeof AuthCallbackRoute
   '/auth_/otp': typeof AuthOtpRoute
@@ -433,12 +451,14 @@ export interface FileRouteTypes {
     | '/notifications'
     | '/onboarding'
     | '/pay'
+    | '/privacy'
     | '/profile'
     | '/qr'
     | '/request'
     | '/restaurant'
     | '/scan'
     | '/setup'
+    | '/terms'
     | '/wallet'
     | '/auth/callback'
     | '/auth/otp'
@@ -478,11 +498,13 @@ export interface FileRouteTypes {
     | '/notifications'
     | '/onboarding'
     | '/pay'
+    | '/privacy'
     | '/profile'
     | '/qr'
     | '/request'
     | '/scan'
     | '/setup'
+    | '/terms'
     | '/wallet'
     | '/auth/callback'
     | '/auth/otp'
@@ -524,12 +546,14 @@ export interface FileRouteTypes {
     | '/notifications'
     | '/onboarding'
     | '/pay'
+    | '/privacy'
     | '/profile'
     | '/qr'
     | '/request'
     | '/restaurant'
     | '/scan'
     | '/setup'
+    | '/terms'
     | '/wallet'
     | '/auth_/callback'
     | '/auth_/otp'
@@ -572,12 +596,14 @@ export interface RootRouteChildren {
   NotificationsRoute: typeof NotificationsRoute
   OnboardingRoute: typeof OnboardingRoute
   PayRoute: typeof PayRoute
+  PrivacyRoute: typeof PrivacyRoute
   ProfileRoute: typeof ProfileRoute
   QrRoute: typeof QrRoute
   RequestRoute: typeof RequestRoute
   RestaurantRoute: typeof RestaurantRouteWithChildren
   ScanRoute: typeof ScanRoute
   SetupRoute: typeof SetupRoute
+  TermsRoute: typeof TermsRoute
   WalletRoute: typeof WalletRoute
   AuthCallbackRoute: typeof AuthCallbackRoute
   AuthOtpRoute: typeof AuthOtpRoute
@@ -660,6 +686,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PayRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/privacy': {
+      id: '/privacy'
+      path: '/privacy'
+      fullPath: '/privacy'
+      preLoaderRoute: typeof PrivacyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/profile': {
       id: '/profile'
       path: '/profile'
@@ -700,6 +733,13 @@ declare module '@tanstack/react-router' {
       path: '/setup'
       fullPath: '/setup'
       preLoaderRoute: typeof SetupRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/terms': {
+      id: '/terms'
+      path: '/terms'
+      fullPath: '/terms'
+      preLoaderRoute: typeof TermsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/wallet': {
@@ -990,12 +1030,14 @@ const rootRouteChildren: RootRouteChildren = {
   NotificationsRoute: NotificationsRoute,
   OnboardingRoute: OnboardingRoute,
   PayRoute: PayRoute,
+  PrivacyRoute: PrivacyRoute,
   ProfileRoute: ProfileRoute,
   QrRoute: QrRoute,
   RequestRoute: RequestRoute,
   RestaurantRoute: RestaurantRouteWithChildren,
   ScanRoute: ScanRoute,
   SetupRoute: SetupRoute,
+  TermsRoute: TermsRoute,
   WalletRoute: WalletRoute,
   AuthCallbackRoute: AuthCallbackRoute,
   AuthOtpRoute: AuthOtpRoute,

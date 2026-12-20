@@ -14,15 +14,35 @@ export function uid(): string {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }
 
-// navigator.clipboard is also HTTPS-only; fall back to a temporary textarea.
+// navigator.clipboard is HTTPS-only and can also be refused (browser permission, an
+// embedded web view, the window not having focus). Fall back to a hidden textarea.
 export async function copyText(text: string): Promise<void> {
-  if (navigator.clipboard?.writeText) return navigator.clipboard.writeText(text);
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return;
+    } catch {
+      // Try the fallback below.
+    }
+  }
   const el = document.createElement("textarea");
   el.value = text;
+  el.setAttribute("readonly", "");
   el.style.position = "fixed";
+  el.style.top = "0";
+  el.style.left = "0";
   el.style.opacity = "0";
   document.body.appendChild(el);
+  const previous = document.activeElement as HTMLElement | null;
+  el.focus();
   el.select();
-  document.execCommand("copy");
-  el.remove();
+  el.setSelectionRange(0, text.length);
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } finally {
+    el.remove();
+    previous?.focus?.();
+  }
+  if (!ok) throw new Error("Copy was blocked by the browser");
 }

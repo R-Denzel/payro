@@ -6,7 +6,31 @@ export type RestaurantAccess = {
   name: string;
   role: "owner" | "manager" | "staff";
   status: string;
+  currency: RestaurantCurrency;
 };
+
+export const RESTAURANT_CURRENCIES = ["KES", "UGX"] as const;
+export type RestaurantCurrency = (typeof RESTAURANT_CURRENCIES)[number];
+
+export const CURRENCY_NAMES: Record<RestaurantCurrency, string> = {
+  KES: "Kenyan shilling (KES)",
+  UGX: "Ugandan shilling (UGX)",
+};
+
+export function toRestaurantCurrency(value: unknown): RestaurantCurrency {
+  return value === "UGX" ? "UGX" : "KES";
+}
+
+// Read separately so sign-in keeps working until the currency column exists in the database.
+export async function restaurantCurrency(restaurantId: string): Promise<RestaurantCurrency> {
+  const { data, error } = await getSupabase()!
+    .from("restaurants")
+    .select("currency")
+    .eq("id", restaurantId)
+    .maybeSingle();
+  if (error) return "KES";
+  return toRestaurantCurrency((data as { currency?: string } | null)?.currency);
+}
 
 export async function getRestaurantAccess(): Promise<RestaurantAccess | null> {
   const client = getSupabase();
@@ -24,9 +48,14 @@ export async function getRestaurantAccess(): Promise<RestaurantAccess | null> {
   if (error) throw error;
   if (!data) return null;
   const restaurant = Array.isArray(data.restaurants) ? data.restaurants[0] : data.restaurants;
-  return restaurant
-    ? { id: restaurant.id, name: restaurant.name, role: data.role, status: restaurant.status }
-    : null;
+  if (!restaurant) return null;
+  return {
+    id: restaurant.id,
+    name: restaurant.name,
+    role: data.role,
+    status: restaurant.status,
+    currency: await restaurantCurrency(restaurant.id),
+  };
 }
 
 export async function requireRestaurant(): Promise<RestaurantAccess> {

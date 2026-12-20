@@ -7,6 +7,8 @@ import {
   Car,
   Home,
   MoreHorizontal,
+  Plus,
+  Trash2,
   ScanLine,
   ShoppingBag,
   Ticket,
@@ -16,7 +18,17 @@ import {
   Zap,
 } from "lucide-react";
 import { getStoredSession } from "@/lib/auth-store";
-import { currentUserId, personName, useCreateExpense, useGroups } from "@/lib/data";
+import {
+  currentUserId,
+  personName,
+  useCreateExpense,
+  useExpense,
+  useFriends,
+  useGroups,
+  useRestaurantSessions,
+  useUpdateExpense,
+  type ExpenseDetail,
+} from "@/lib/data";
 import { takeExpenseDraft, type ExpenseDraft } from "@/lib/expense-draft";
 import { formatMoney, parseMoney } from "@/lib/money";
 import { requireProfileComplete } from "@/lib/route-guards";
@@ -26,11 +38,39 @@ import { uid } from "@/lib/utils";
 export const Route = createFileRoute("/expense/new")({
   ssr: false,
   beforeLoad: requireProfileComplete,
-  validateSearch: (search: Record<string, unknown>): { group?: string } => ({
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { group?: string; edit?: string; friend?: string } => ({
     group: typeof search.group === "string" ? search.group : undefined,
+    edit: typeof search.edit === "string" ? search.edit : undefined,
+    friend: typeof search.friend === "string" ? search.friend : undefined,
   }),
-  component: NewExpense,
+  component: ExpenseFormRoute,
 });
+
+// Editing waits for the bill to load, then fills the form from it once.
+function ExpenseFormRoute() {
+  const search = Route.useSearch();
+  const existing = useExpense(search.edit ?? "");
+  if (!search.edit) return <NewExpense />;
+  if (existing.isLoading)
+    return (
+      <MobileFrame showNav={false}>
+        <TopBar back={`/expense/${search.edit}`} title="Edit expense" />
+        <p className="px-6 text-sm text-muted-foreground">Loading…</p>
+      </MobileFrame>
+    );
+  if (!existing.data)
+    return (
+      <MobileFrame showNav={false}>
+        <TopBar back="/home" title="Edit expense" />
+        <div className="px-6">
+          <FieldError error={existing.error ?? new Error("Bill not found")} />
+        </div>
+      </MobileFrame>
+    );
+  return <NewExpense editing={existing.data} />;
+}
 
 const cats = [
   { icon: Utensils, label: "Food" },
@@ -44,35 +84,98 @@ const cats = [
 
 type Person = { key: string; userId: string | null; name: string };
 type Mode = "equal" | "custom" | "items";
+type Line = { name: string; price_cents: number; qty: number };
 
-function NewExpense() {
+const MODES: [Mode, string][] = [
+  ["equal", "Equally"],
+  ["items", "By item"],
+  ["custom", "By shares"],
+];
+
+/** The form's starting state for a bill being edited. */
+function fromExpense(e: ExpenseDetail, me: string) {
+  const keyOf = (p: ExpenseDetail["expense_participants"][number]) => p.user_id ?? `guest:${p.id}`;
+  const guests: Person[] = e.expense_participants
+    .filter((p) => !p.user_id)
+    .map((p) => ({ key: keyOf(p), userId: null, name: p.guest_name ?? "Guest" }));
+  const people: Person[] = e.expense_participants
+    .filter((p) => p.user_id && p.user_id !== me)
+    .map((p) => ({ key: p.user_id!, userId: p.user_id, name: personName(p.profiles) ?? "Member" }));
+  const claims: Record<number, string[]> = {};
+  e.expense_items.forEach((item, i) => {
+    claims[i] = item.item_claims
+      .map((c) => e.expense_participants.find((p) => p.id === c.participant_id))
+      .filter(Boolean)
+      .map((p) => keyOf(p!));
+  });
+  return {
+    items: e.expense_items.map((i) => ({ name: i.name, price_cents: i.price_cents, qty: i.qty })),
+    guests,
+    friends: e.group_id ? [] : people,
+    included: new Set(e.expense_participants.map(keyOf)),
+    weights: Object.fromEntries(
+      e.expense_participants.map((p) => [keyOf(p), String(p.share_weight)]),
+    ),
+    claims,
+  };
+}
+
+function NewExpense({ editing }: { editing?: ExpenseDetail }) {
   const me = currentUserId();
   const myName = getStoredSession()?.fullName || "You";
   const search = Route.useSearch();
   const nav = useNavigate();
   const groups = useGroups();
+  const friends = useFriends();
   const create = useCreateExpense();
+  const update = useUpdateExpense();
+  const save = editing ? update : create;
 
-  const [draft] = useState<ExpenseDraft | null>(() => takeExpenseDraft());
-  const items = draft?.items ?? [];
+  const [draft] = useState<ExpenseDraft | null>(() => (editing ? null : takeExpenseDraft()));
+  const [start] = useState(() => (editing ? fromExpense(editing, me) : null));
+  const [items, setItems] = useState<Line[]>(start?.items ?? draft?.items ?? []);
   const hasItems = items.length > 0;
+  const fromReceipt = Boolean(draft?.items.length);
 
-  const [merchant, setMerchant] = useState(draft?.merchant ?? "");
-  const [category, setCategory] = useState(hasItems ? "Food" : "Other");
-  const [amount, setAmount] = useState("");
-  const [service, setService] = useState(draft ? String(draft.service_cents / 100) : "0");
-  const [tax, setTax] = useState(draft ? String(draft.tax_cents / 100) : "0");
-  const [groupId, setGroupId] = useState<string | null>(search.group ?? null);
-  const [mode, setMode] = useState<Mode>(hasItems ? "items" : "equal");
-  const [guests, setGuests] = useState<Person[]>([]);
+  const [merchant, setMerchant] = useState(editing?.merchant ?? draft?.merchant ?? "");
+  const [category, setCategory] = useState(editing?.category ?? (hasItems ? "Food" : "Other"));
+  const [amount, setAmount] = useState(
+    editing && !hasItems ? String(editing.subtotal_cents / 100) : "",
+  );
+  const [service, setService] = useState(
+    editing ? String(editing.service_cents / 100) : draft ? String(draft.service_cents / 100) : "0",
+  );
+  const [tax, setTax] = useState(
+    editing ? String(editing.tax_cents / 100) : draft ? String(draft.tax_cents / 100) : "0",
+  );
+  const [groupId, setGroupId] = useState<string | null>(
+    editing ? editing.group_id : (search.group ?? null),
+  );
+  const [mode, setMode] = useState<Mode>(editing?.split_mode ?? (hasItems ? "items" : "equal"));
+  const [guests, setGuests] = useState<Person[]>(start?.guests ?? []);
   const [guestName, setGuestName] = useState("");
-  const [included, setIncluded] = useState<Set<string>>(new Set([me]));
-  const [weights, setWeights] = useState<Record<string, string>>({});
-  const [claims, setClaims] = useState<Record<number, string[]>>({});
+  const [picked, setPicked] = useState<Person[]>(start?.friends ?? []);
+  const [included, setIncluded] = useState<Set<string>>(start?.included ?? new Set([me]));
+  const [weights, setWeights] = useState<Record<string, string>>(start?.weights ?? {});
+  const [claims, setClaims] = useState<Record<number, string[]>>(start?.claims ?? {});
+  const [newItem, setNewItem] = useState({ name: "", price: "" });
   const [localError, setLocalError] = useState<string | null>(null);
-  const currency = draft?.currency ?? "KES";
+  const currency = editing?.currency ?? draft?.currency ?? getStoredSession()?.currency ?? "KES";
 
-  const group = groups.data?.find((g) => g.id === groupId) ?? null;
+  // "Split with" a friend from the Friends screen.
+  useEffect(() => {
+    if (editing || !search.friend || picked.some((p) => p.key === search.friend)) return;
+    const f = friends.data.find((x) => x.id === search.friend);
+    if (!f) return;
+    setPicked((list) => [...list, { key: f.id, userId: f.id, name: f.name }]);
+    setIncluded((prev) => new Set(prev).add(f.id));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search.friend, friends.data.length]);
+
+  const restaurantSessions = useRestaurantSessions();
+  // Restaurant sessions only take bills from the restaurant, so they can't be picked here.
+  const pickableGroups = (groups.data ?? []).filter((g) => !restaurantSessions.data?.has(g.id));
+  const group = pickableGroups.find((g) => g.id === groupId) ?? null;
 
   const people: Person[] = useMemo(() => {
     const members: Person[] = group
@@ -81,12 +184,14 @@ function NewExpense() {
           userId: m.user_id,
           name: m.user_id === me ? myName : (personName(m.profiles) ?? "Member"),
         }))
-      : [{ key: me, userId: me, name: myName }];
+      : [{ key: me, userId: me, name: myName }, ...picked];
     return [...members, ...guests];
-  }, [group, guests, me, myName]);
+  }, [group, guests, picked, me, myName]);
 
-  // Picking a group includes everyone in it by default.
+  // Picking a group includes everyone in it by default (not when opening a bill to edit it).
+  const [firstGroup] = useState(group?.id);
   useEffect(() => {
+    if (editing && group?.id === firstGroup) return;
     setIncluded(
       new Set([
         ...(group?.group_members.map((m) => m.user_id) ?? [me]),
@@ -104,6 +209,7 @@ function NewExpense() {
     : (parseMoney(amount) ?? 0);
   const serviceCents = hasItems ? (parseMoney(service) ?? 0) : 0;
   const taxCents = hasItems ? (parseMoney(tax) ?? 0) : 0;
+  const mustUseItems = mode === "items" && !hasItems;
   const totalCents = subtotalCents + serviceCents + taxCents;
 
   const unassigned = hasItems
@@ -153,6 +259,32 @@ function NewExpense() {
       };
     });
 
+  const addItem = () => {
+    const price = parseMoney(newItem.price);
+    if (!newItem.name.trim() || !price) return;
+    setItems((list) => [...list, { name: newItem.name.trim(), price_cents: price, qty: 1 }]);
+    setNewItem({ name: "", price: "" });
+  };
+  const removeItem = (index: number) => {
+    setItems((list) => list.filter((_, i) => i !== index));
+    setClaims((prev) => {
+      const next: Record<number, string[]> = {};
+      for (const [k, v] of Object.entries(prev)) {
+        const i = Number(k);
+        if (i < index) next[i] = v;
+        else if (i > index) next[i - 1] = v;
+      }
+      return next;
+    });
+  };
+
+  const addFriend = (id: string) => {
+    const f = friends.data.find((x) => x.id === id);
+    if (!f || picked.some((p) => p.key === id)) return;
+    setPicked((list) => [...list, { key: f.id, userId: f.id, name: f.name }]);
+    setIncluded((prev) => new Set(prev).add(f.id));
+  };
+
   const addGuest = () => {
     const name = guestName.trim();
     if (!name) return;
@@ -165,6 +297,7 @@ function NewExpense() {
   const submit = () => {
     setLocalError(null);
     if (!merchant.trim()) return setLocalError("Give the expense a name");
+    if (mustUseItems) return setLocalError("Add the items first, or split equally");
     if (totalCents <= 0) return setLocalError("Enter an amount");
     if (active.length === 0) return setLocalError("Choose who is splitting");
     if (mode === "items" && unassigned.length > 0)
@@ -172,47 +305,50 @@ function NewExpense() {
     const sum = Object.values(shares).reduce((a, b) => a + b, 0);
     if (sum !== totalCents) return setLocalError("Shares don't add up to the total");
 
-    create.mutate(
-      {
-        expense: {
-          group_id: groupId,
-          merchant: merchant.trim(),
-          category,
-          currency,
-          subtotal_cents: subtotalCents,
-          service_cents: serviceCents,
-          tax_cents: taxCents,
-          total_cents: totalCents,
-          split_mode: mode,
-          receipt_url: draft?.receiptPath ?? null,
-        },
-        items: items.map((i) => ({ name: i.name, price_cents: i.price_cents, qty: i.qty })),
-        participants: active
-          .filter((p) => p.key === me || (shares[p.key] ?? 0) > 0)
-          .map((p) => ({
-            user_id: p.userId,
-            guest_name: p.userId ? null : p.name,
-            share_weight: mode === "custom" ? Number(weights[p.key] ?? "1") || 0 : 1,
-            amount_due_cents: shares[p.key] ?? 0,
-            item_indexes:
-              mode === "items"
-                ? items.map((_, i) => i).filter((i) => (claims[i] ?? []).includes(p.key))
-                : [],
-          })),
+    const input = {
+      expense: {
+        group_id: group?.id ?? null,
+        merchant: merchant.trim(),
+        category,
+        currency,
+        subtotal_cents: subtotalCents,
+        service_cents: serviceCents,
+        tax_cents: taxCents,
+        total_cents: totalCents,
+        split_mode: mode,
+        receipt_url: draft?.receiptPath ?? null,
       },
-      { onSuccess: (id) => nav({ to: "/expense/$id", params: { id } }) },
-    );
+      items: items.map((i) => ({ name: i.name, price_cents: i.price_cents, qty: i.qty })),
+      participants: active
+        .filter((p) => p.key === me || (shares[p.key] ?? 0) > 0)
+        .map((p) => ({
+          user_id: p.userId,
+          guest_name: p.userId ? null : p.name,
+          share_weight: mode === "custom" ? Number(weights[p.key] ?? "1") || 0 : 1,
+          amount_due_cents: shares[p.key] ?? 0,
+          item_indexes:
+            mode === "items"
+              ? items.map((_, i) => i).filter((i) => (claims[i] ?? []).includes(p.key))
+              : [],
+        })),
+    };
+    const done = { onSuccess: (id: string) => nav({ to: "/expense/$id", params: { id } }) };
+    if (editing) update.mutate({ ...input, id: editing.id }, done);
+    else create.mutate(input, done);
   };
 
   return (
     <MobileFrame showNav={false}>
-      <TopBar back={groupId ? `/groups/${groupId}` : "/home"} title="New expense" />
+      <TopBar
+        back={editing ? `/expense/${editing.id}` : groupId ? `/groups/${groupId}` : "/home"}
+        title={editing ? "Edit expense" : "New expense"}
+      />
 
       <div className="px-6 pb-6">
         {hasItems ? (
           <div className="text-center">
             <p className="text-xs uppercase tracking-wider text-muted-foreground font-semibold">
-              Total from receipt
+              {fromReceipt ? "Total from receipt" : "Total from items"}
             </p>
             <p className="mt-1 text-4xl font-bold text-navy tracking-tight">
               {formatMoney(totalCents, currency)}
@@ -288,12 +424,13 @@ function NewExpense() {
               Group
             </p>
             <select
-              value={groupId ?? ""}
+              value={group?.id ?? ""}
+              disabled={Boolean(editing)}
               onChange={(e) => setGroupId(e.target.value || null)}
               className="mt-1 w-full bg-transparent outline-none text-[15px] font-semibold text-navy"
             >
               <option value="">No group (just me + guests)</option>
-              {groups.data?.map((g) => (
+              {pickableGroups.map((g) => (
                 <option key={g.id} value={g.id}>
                   {g.emoji} {g.name}
                 </option>
@@ -320,6 +457,23 @@ function NewExpense() {
                 );
               })}
             </div>
+            {!group && friends.data.some((f) => !picked.some((p) => p.key === f.id)) && (
+              <select
+                value=""
+                onChange={(e) => addFriend(e.target.value)}
+                aria-label="Add a friend"
+                className="mt-3 h-10 w-full rounded-xl border border-border bg-white px-3 text-sm text-navy outline-none focus:border-primary"
+              >
+                <option value="">Add a friend…</option>
+                {friends.data
+                  .filter((f) => !picked.some((p) => p.key === f.id))
+                  .map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.name}
+                    </option>
+                  ))}
+              </select>
+            )}
             <div className="mt-3 flex gap-2">
               <input
                 value={guestName}
@@ -342,39 +496,58 @@ function NewExpense() {
             <p className="text-xs text-muted-foreground font-semibold uppercase tracking-wider mb-2 px-1">
               Split method
             </p>
-            <div className={`grid gap-2 ${hasItems ? "grid-cols-3" : "grid-cols-2"}`}>
-              {(
-                [
-                  ...(hasItems ? [["items", "By item"]] : []),
-                  ["equal", "Equal"],
-                  ["custom", "Shares"],
-                ] as [Mode, string][]
-              ).map(([v, l]) => (
+            <div role="tablist" className="grid grid-cols-3 gap-1 rounded-2xl bg-surface p-1">
+              {MODES.map(([v, l]) => (
                 <button
                   key={v}
+                  role="tab"
+                  aria-selected={mode === v}
                   onClick={() => setMode(v)}
-                  className={`h-11 rounded-xl border text-sm font-semibold transition ${mode === v ? "border-primary bg-accent text-primary" : "border-border text-navy"}`}
+                  className={`h-10 rounded-xl text-sm font-semibold transition ${mode === v ? "bg-white text-primary shadow-sm" : "text-muted-foreground"}`}
                 >
                   {l}
                 </button>
               ))}
             </div>
+            <p className="mt-2 px-1 text-[11px] text-muted-foreground">
+              {mode === "equal"
+                ? "Everyone pays the same."
+                : mode === "items"
+                  ? "Each person pays for what they had. Shared items are split between them."
+                  : "Give someone 2 shares to pay double, 0.5 to pay half."}
+            </p>
           </div>
 
-          {mode === "items" && (
+          {(mode === "items" || hasItems) && (
             <div className="rounded-2xl border border-border bg-white divide-y divide-border">
+              <div className="grid grid-cols-[1fr_auto] px-3 pt-3 pb-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                <span>Item</span>
+                <span>Price</span>
+              </div>
               {items.map((item, index) => (
                 <div key={index} className="p-3">
-                  <div className="flex justify-between text-sm">
-                    <span className="font-semibold text-navy">
+                  <div className="flex items-center justify-between gap-2 text-sm">
+                    <span className="flex-1 font-semibold text-navy">
                       {item.qty > 1 ? `${item.qty}× ` : ""}
                       {item.name}
                     </span>
                     <span className="font-semibold text-navy">
                       {formatMoney(item.price_cents, currency)}
                     </span>
+                    {!fromReceipt && (
+                      <button
+                        type="button"
+                        onClick={() => removeItem(index)}
+                        aria-label={`Remove ${item.name}`}
+                        className="text-muted-foreground"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                   </div>
-                  <div className="mt-2 flex flex-wrap gap-1.5">
+                  <div
+                    className={`mt-2 flex flex-wrap gap-1.5 ${mode === "items" ? "" : "hidden"}`}
+                  >
                     {active.map((p) => {
                       const on = (claims[index] ?? []).includes(p.key);
                       return (
@@ -390,6 +563,36 @@ function NewExpense() {
                   </div>
                 </div>
               ))}
+              {!fromReceipt && (
+                <div className="flex gap-2 p-3">
+                  <input
+                    value={newItem.name}
+                    onChange={(e) => setNewItem((n) => ({ ...n, name: e.target.value }))}
+                    placeholder="Item"
+                    aria-label="New item name"
+                    className="h-9 min-w-0 flex-1 rounded-lg border border-border px-2 text-sm outline-none focus:border-primary"
+                  />
+                  <input
+                    value={newItem.price}
+                    onChange={(e) =>
+                      setNewItem((n) => ({ ...n, price: e.target.value.replace(/[^\d.]/g, "") }))
+                    }
+                    onKeyDown={(e) => e.key === "Enter" && addItem()}
+                    inputMode="decimal"
+                    placeholder="Price"
+                    aria-label="New item price"
+                    className="h-9 w-24 rounded-lg border border-border px-2 text-sm outline-none focus:border-primary"
+                  />
+                  <button
+                    type="button"
+                    onClick={addItem}
+                    aria-label="Add item"
+                    className="flex h-9 w-9 items-center justify-center rounded-lg border border-border text-primary"
+                  >
+                    <Plus className="h-4 w-4" />
+                  </button>
+                </div>
+              )}
               <div className="p-3 grid grid-cols-2 gap-3">
                 <label className="text-xs text-muted-foreground">
                   Service charge
@@ -447,7 +650,7 @@ function NewExpense() {
             </div>
           )}
 
-          {!hasItems && (
+          {!hasItems && !editing && (
             <Link
               to="/scan"
               className="flex items-center gap-3 rounded-2xl border-2 border-dashed border-border p-4 hover:border-primary transition"
@@ -474,13 +677,15 @@ function NewExpense() {
           )}
         </div>
 
-        <FieldError error={localError ?? create.error} />
+        <FieldError error={localError ?? save.error} />
         <button
           onClick={submit}
-          disabled={create.isPending}
+          disabled={save.isPending}
           className="mt-6 w-full h-14 rounded-2xl payro-gradient text-white font-semibold shadow-glow active:scale-[0.99] transition disabled:opacity-60"
         >
-          {create.isPending ? "Saving…" : `Add expense · ${formatMoney(totalCents, currency)}`}
+          {save.isPending
+            ? "Saving…"
+            : `${editing ? "Save changes" : "Add expense"} · ${formatMoney(totalCents, currency)}`}
         </button>
       </div>
     </MobileFrame>

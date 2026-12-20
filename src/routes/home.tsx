@@ -21,6 +21,8 @@ import {
   useNotifications,
 } from "@/lib/data";
 import { formatMoney, relativeDay } from "@/lib/money";
+import { MyBillsList, NeedToPayList } from "@/components/payro/Bills";
+import { debtsOf, myOpenBills } from "@/lib/bills";
 import { requireProfileComplete } from "@/lib/route-guards";
 
 export const Route = createFileRoute("/home")({
@@ -42,6 +44,9 @@ function Home() {
   const notifications = useNotifications();
   const unread = notifications.data?.some((n) => !n.read_at) ?? false;
   const { owedToMe, iOwe, net } = summarizeBalances(expenses.data ?? [], me);
+  const currency = getStoredSession()?.currency ?? "KES";
+  const debtCount = debtsOf(expenses.data ?? [], me).length;
+  const billCount = myOpenBills(expenses.data ?? [], me).length;
 
   return (
     <MobileFrame>
@@ -77,7 +82,9 @@ function Home() {
           </div>
           <p className="text-white/60 text-xs font-medium tracking-wider uppercase">Net balance</p>
           <p className="mt-2 text-white text-3xl font-bold tracking-tight">
-            {net === 0 ? "All settled" : `${net > 0 ? "+" : "-"}${formatMoney(Math.abs(net))}`}
+            {net === 0
+              ? "All settled"
+              : `${net > 0 ? "+" : "-"}${formatMoney(Math.abs(net), currency)}`}
           </p>
           <div className="mt-5 grid grid-cols-2 gap-3">
             <div className="rounded-2xl bg-white/10 backdrop-blur p-3">
@@ -85,14 +92,14 @@ function Home() {
                 <ArrowDownLeft className="h-3.5 w-3.5" />
                 Owed to you
               </div>
-              <p className="mt-1 text-white text-lg font-bold">{formatMoney(owedToMe)}</p>
+              <p className="mt-1 text-white text-lg font-bold">{formatMoney(owedToMe, currency)}</p>
             </div>
             <div className="rounded-2xl bg-white/10 backdrop-blur p-3">
               <div className="flex items-center gap-1.5 text-amber-300 text-xs font-medium">
                 <ArrowUpRight className="h-3.5 w-3.5" />
                 You owe
               </div>
-              <p className="mt-1 text-white text-lg font-bold">{formatMoney(iOwe)}</p>
+              <p className="mt-1 text-white text-lg font-bold">{formatMoney(iOwe, currency)}</p>
             </div>
           </div>
         </Link>
@@ -114,6 +121,51 @@ function Home() {
           </Link>
         ))}
       </div>
+
+      {expenses.data && expenses.data.length > 0 && (
+        <>
+          <section className="px-5 mt-6">
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="text-[15px] font-semibold text-navy">
+                Need to pay
+                {debtCount > 0 && (
+                  <span className="ml-1.5 text-xs text-destructive">{debtCount}</span>
+                )}
+              </h2>
+              {debtCount > 3 && (
+                <Link
+                  to="/activity"
+                  search={{ tab: "owe" }}
+                  className="text-xs text-primary font-semibold"
+                >
+                  See all
+                </Link>
+              )}
+            </div>
+            <NeedToPayList expenses={expenses.data} me={me} limit={3} />
+          </section>
+          <section className="px-5 mt-6">
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="text-[15px] font-semibold text-navy">
+                My bills
+                {billCount > 0 && (
+                  <span className="ml-1.5 text-xs text-primary">{billCount} open</span>
+                )}
+              </h2>
+              {billCount > 3 && (
+                <Link
+                  to="/activity"
+                  search={{ tab: "owed" }}
+                  className="text-xs text-primary font-semibold"
+                >
+                  See all
+                </Link>
+              )}
+            </div>
+            <MyBillsList expenses={expenses.data} me={me} limit={3} />
+          </section>
+        </>
+      )}
 
       {/* Recent activity */}
       <div className="px-5 mt-6 pb-4">

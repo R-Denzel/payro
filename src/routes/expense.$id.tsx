@@ -1,18 +1,21 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { MobileFrame, TopBar } from "@/components/payro/Frame";
 import { ExpenseSplitInvite } from "@/components/payro/ExpenseSplitInvite";
 import { Avatar, ErrorNote, FieldError, Loading } from "@/components/payro/States";
-import { Check, X } from "lucide-react";
+import { BellRing, Check, Pencil, Trash2, X } from "lucide-react";
 import {
   MpesaNumberPrompt,
   ShareRequestPanel,
   usePayoutNumber,
 } from "@/components/payro/RequestMoney";
 import {
+  canEditExpense,
   currentUserId,
   claimExpenseItem,
+  useDeleteExpense,
+  useSendReminder,
   outstanding,
   participantName,
   personName,
@@ -46,6 +49,11 @@ function ExpenseDetail() {
     amount: number;
     phone: string | null;
   } | null>(null);
+  const nav = useNavigate();
+  const remind = useSendReminder();
+  const remove = useDeleteExpense();
+  const [reminded, setReminded] = useState<Set<string>>(new Set());
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [claimBusy, setClaimBusy] = useState<string | null>(null);
   const [claimError, setClaimError] = useState("");
 
@@ -110,6 +118,18 @@ function ExpenseDetail() {
         back={e.group_id ? `/groups/${e.group_id}` : "/home"}
         title={e.merchant}
         subtitle={`${e.groups ? `${e.groups.emoji} ${e.groups.name} · ` : ""}${relativeDay(e.created_at)} ${timeOfDay(e.created_at)}`}
+        right={
+          canEditExpense(e, me) ? (
+            <Link
+              to="/expense/new"
+              search={{ edit: e.id }}
+              aria-label="Edit expense"
+              className="h-10 w-10 rounded-full bg-surface flex items-center justify-center text-navy"
+            >
+              <Pencil className="h-4 w-4" />
+            </Link>
+          ) : undefined
+        }
       />
       <div className="px-5 pb-6">
         <div className="rounded-3xl payro-gradient-dark p-5 text-white">
@@ -178,6 +198,20 @@ function ExpenseDetail() {
                       </Link>
                     ) : (
                       <div className="flex items-center justify-end gap-3">
+                        {p.user_id && (
+                          <button
+                            onClick={() =>
+                              remind.mutate(p.id, {
+                                onSuccess: () => setReminded((r) => new Set(r).add(p.id)),
+                              })
+                            }
+                            disabled={remind.isPending || reminded.has(p.id)}
+                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 disabled:opacity-60"
+                          >
+                            <BellRing className="h-3 w-3" />
+                            {reminded.has(p.id) || p.status === "reminded" ? "Reminded" : "Remind"}
+                          </button>
+                        )}
                         <button
                           onClick={() => record.mutate({ participantId: p.id, provider: "cash" })}
                           disabled={record.isPending}
@@ -209,7 +243,7 @@ function ExpenseDetail() {
             );
           })}
         </div>
-        <FieldError error={record.error ?? createRequest.error} />
+        <FieldError error={record.error ?? createRequest.error ?? remind.error} />
 
         {e.expense_items.length > 0 && (
           <>
@@ -293,6 +327,50 @@ function ExpenseDetail() {
           e.split_mode === "items" &&
           e.status === "open" &&
           e.expense_items.length > 0 && <ExpenseSplitInvite expenseId={e.id} />}
+
+        {canEditExpense(e, me) && (
+          <div className="mt-6 rounded-2xl border border-border p-4">
+            {confirmDelete ? (
+              <>
+                <p className="text-sm font-semibold text-navy">Delete this expense?</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Everyone on it stops owing their share. This can't be undone.
+                </p>
+                <div className="mt-3 flex gap-2">
+                  <button
+                    onClick={() => setConfirmDelete(false)}
+                    className="h-10 flex-1 rounded-xl border border-border text-sm font-semibold text-navy"
+                  >
+                    Keep it
+                  </button>
+                  <button
+                    onClick={() =>
+                      remove.mutate(e.id, {
+                        onSuccess: () =>
+                          nav({ to: e.group_id ? `/groups/${e.group_id}` : "/home" }),
+                      })
+                    }
+                    disabled={remove.isPending}
+                    className="h-10 flex-1 rounded-xl bg-destructive text-sm font-semibold text-white disabled:opacity-60"
+                  >
+                    {remove.isPending ? "Deleting…" : "Delete"}
+                  </button>
+                </div>
+                <FieldError error={remove.error} />
+              </>
+            ) : (
+              <button
+                onClick={() => setConfirmDelete(true)}
+                className="flex w-full items-center gap-2 text-sm font-semibold text-destructive"
+              >
+                <Trash2 className="h-4 w-4" /> Delete expense
+              </button>
+            )}
+            <p className="mt-2 text-[11px] text-muted-foreground">
+              You can edit or delete this until someone pays towards it.
+            </p>
+          </div>
+        )}
 
         {receipt.data && (
           <a href={receipt.data} target="_blank" rel="noreferrer" className="block mt-6">

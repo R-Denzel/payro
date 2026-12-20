@@ -2,9 +2,9 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Banknote, ClipboardList, Users } from "lucide-react";
 import { RestaurantShell } from "@/components/payro/RestaurantPortal";
-import { requireRestaurant } from "@/lib/restaurant-auth";
+import { requireRestaurant, restaurantCurrency } from "@/lib/restaurant-auth";
 import { getSupabase } from "@/lib/supabase";
-import { formatMoney } from "@/lib/money";
+import { formatMoney, formatTotals } from "@/lib/money";
 
 export const Route = createFileRoute("/restaurant/dashboard")({
   ssr: false,
@@ -32,13 +32,14 @@ function Dashboard() {
       const { data: expenses, error: e } = await c
         .from("expenses")
         .select(
-          "id,merchant,group_id,total_cents,status,created_at,expense_participants(amount_due_cents,amount_paid_cents)",
+          "id,merchant,currency,group_id,total_cents,status,created_at,expense_participants(amount_due_cents,amount_paid_cents)",
         )
         .eq("restaurant_id", r.id)
         .order("created_at", { ascending: false })
         .limit(50);
       if (e) throw e;
-      return { restaurant: r, role: member.role, expenses: expenses ?? [] };
+      const currency = await restaurantCurrency(r.id);
+      return { restaurant: r, currency, role: member.role, expenses: expenses ?? [] };
     },
   });
   if (q.isLoading) return <p className="text-slate-500">Loading your restaurant…</p>;
@@ -48,25 +49,35 @@ function Dashboard() {
         {q.error.message}
       </p>
     );
-  const { restaurant, role, expenses } = q.data!;
+  const { restaurant, currency, role, expenses } = q.data!;
   const active = expenses.filter((e) => e.status === "open");
   const awaiting = active.length;
-  const settled = expenses
-    .filter((e) => e.status === "settled")
-    .reduce((n, e) => n + Number(e.total_cents), 0);
-  const outstanding = active.reduce(
-    (n, e) =>
-      n +
-      Math.max(
+  const settled = formatTotals(
+    expenses
+      .filter((e) => e.status === "settled")
+      .map((e) => ({ cents: Number(e.total_cents), currency: e.currency })),
+    currency,
+  );
+  const outstanding = formatTotals(
+    active.map((e) => ({
+      currency: e.currency,
+      cents: Math.max(
         0,
         Number(e.total_cents) -
           (e.expense_participants ?? []).reduce((s, p) => s + Number(p.amount_paid_cents), 0),
       ),
-    0,
+    })),
+    currency,
   );
   return (
     <RestaurantShell
-      access={{ id: restaurant.id, name: restaurant.name, role, status: restaurant.status }}
+      access={{
+        id: restaurant.id,
+        name: restaurant.name,
+        role,
+        status: restaurant.status,
+        currency,
+      }}
     >
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
@@ -91,12 +102,8 @@ function Dashboard() {
       )}
       <section className="mt-8 grid gap-4 sm:grid-cols-3">
         <Metric title="Active group sessions" value={String(awaiting)} icon={<Users />} />
-        <Metric
-          title="Outstanding balance"
-          value={formatMoney(outstanding)}
-          icon={<ClipboardList />}
-        />
-        <Metric title="Settled in Payro" value={formatMoney(settled)} icon={<Banknote />} />
+        <Metric title="Outstanding balance" value={outstanding} icon={<ClipboardList />} />
+        <Metric title="Settled in Payro" value={settled} icon={<Banknote />} />
       </section>
       <section className="mt-8 rounded-3xl border border-black/5 bg-white p-5 sm:p-7">
         <div className="flex items-center justify-between">
@@ -128,7 +135,7 @@ function Dashboard() {
                   <tr key={e.id} className="border-t border-slate-100">
                     <td className="py-4 font-semibold">{e.merchant || "Restaurant bill"}</td>
                     <td>{e.group_id ? "Payro group session" : "Standalone bill"}</td>
-                    <td>{formatMoney(Number(e.total_cents))}</td>
+                    <td>{formatMoney(Number(e.total_cents), e.currency)}</td>
                     <td>
                       <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold capitalize text-emerald-800">
                         {e.status}
