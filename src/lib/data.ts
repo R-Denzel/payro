@@ -215,7 +215,34 @@ export const keys = {
   expense: (id: string) => ["expense", id] as const,
   payments: ["payments"] as const,
   notifications: ["notifications"] as const,
+  restaurantSessions: ["restaurant-sessions"] as const,
 };
+
+/** A group that a restaurant runs: guests join it, only the restaurant adds bills to it. */
+export type RestaurantSessionInfo = {
+  group_id: string;
+  restaurant_id: string;
+  restaurant_name: string;
+  currency: string;
+  /** Restaurant accounts in the group. They are not guests, so they are hidden from the members. */
+  staff_user_ids: string[];
+};
+
+/** Restaurant sessions the user is in, keyed by group id. Empty if the server can't say yet. */
+export function useRestaurantSessions() {
+  return useQuery({
+    queryKey: keys.restaurantSessions,
+    queryFn: async () => {
+      const { data, error } = await db().rpc("my_restaurant_sessions");
+      // Before the database function exists, treat every group as an ordinary group.
+      if (error) return new Map<string, RestaurantSessionInfo>();
+      return new Map(
+        ((data ?? []) as RestaurantSessionInfo[]).map((r) => [r.group_id, r] as const),
+      );
+    },
+    staleTime: 60_000,
+  });
+}
 
 export function useProfile() {
   return useQuery({

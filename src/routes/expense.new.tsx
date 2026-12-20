@@ -16,7 +16,13 @@ import {
   Zap,
 } from "lucide-react";
 import { getStoredSession } from "@/lib/auth-store";
-import { currentUserId, personName, useCreateExpense, useGroups } from "@/lib/data";
+import {
+  currentUserId,
+  personName,
+  useCreateExpense,
+  useGroups,
+  useRestaurantSessions,
+} from "@/lib/data";
 import { takeExpenseDraft, type ExpenseDraft } from "@/lib/expense-draft";
 import { formatMoney, parseMoney } from "@/lib/money";
 import { requireProfileComplete } from "@/lib/route-guards";
@@ -72,7 +78,10 @@ function NewExpense() {
   const [localError, setLocalError] = useState<string | null>(null);
   const currency = draft?.currency ?? getStoredSession()?.currency ?? "KES";
 
-  const group = groups.data?.find((g) => g.id === groupId) ?? null;
+  const restaurantSessions = useRestaurantSessions();
+  // Restaurant sessions only take bills from the restaurant, so they can't be picked here.
+  const pickableGroups = (groups.data ?? []).filter((g) => !restaurantSessions.data?.has(g.id));
+  const group = pickableGroups.find((g) => g.id === groupId) ?? null;
 
   const people: Person[] = useMemo(() => {
     const members: Person[] = group
@@ -175,7 +184,7 @@ function NewExpense() {
     create.mutate(
       {
         expense: {
-          group_id: groupId,
+          group_id: group?.id ?? null,
           merchant: merchant.trim(),
           category,
           currency,
@@ -288,12 +297,12 @@ function NewExpense() {
               Group
             </p>
             <select
-              value={groupId ?? ""}
+              value={group?.id ?? ""}
               onChange={(e) => setGroupId(e.target.value || null)}
               className="mt-1 w-full bg-transparent outline-none text-[15px] font-semibold text-navy"
             >
               <option value="">No group (just me + guests)</option>
-              {groups.data?.map((g) => (
+              {pickableGroups.map((g) => (
                 <option key={g.id} value={g.id}>
                   {g.emoji} {g.name}
                 </option>
