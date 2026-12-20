@@ -1,8 +1,15 @@
-import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { RestaurantShell } from "@/components/payro/RestaurantPortal";
-import { getRestaurantAccess } from "@/lib/restaurant-auth";
+import {
+  CURRENCY_NAMES,
+  RESTAURANT_CURRENCIES,
+  getRestaurantAccess,
+  type RestaurantAccess,
+  type RestaurantCurrency,
+} from "@/lib/restaurant-auth";
 import { getSupabase } from "@/lib/supabase";
-import { formatMoney } from "@/lib/money";
+import { formatMoney, formatTotals } from "@/lib/money";
 
 export function RestaurantSection({ kind }: { kind: "settlements" | "reports" | "settings" }) {
   const q = useQuery({
@@ -13,7 +20,7 @@ export function RestaurantSection({ kind }: { kind: "settlements" | "reports" | 
       if (!access) throw new Error("Restaurant account not found");
       const { data: expenses, error } = await c
         .from("expenses")
-        .select("id,merchant,total_cents,status,created_at")
+        .select("id,merchant,currency,total_cents,status,created_at")
         .eq("restaurant_id", access.id)
         .order("created_at", { ascending: false });
       if (error) throw error;
@@ -44,7 +51,10 @@ export function RestaurantSection({ kind }: { kind: "settlements" | "reports" | 
         <div className="mt-6 rounded-3xl bg-white p-5">
           <p className="text-sm text-slate-500">Bills marked settled</p>
           <p className="mt-2 text-3xl font-semibold">
-            {formatMoney(settled.reduce((n, e) => n + Number(e.total_cents), 0))}
+            {formatTotals(
+              settled.map((e) => ({ cents: Number(e.total_cents), currency: e.currency })),
+              access.currency,
+            )}
           </p>
           <p className="mt-2 text-xs text-slate-500">
             Settlement values reflect completed bill records. Transaction transfers are handled by
@@ -61,7 +71,10 @@ export function RestaurantSection({ kind }: { kind: "settlements" | "reports" | 
           />
           <Metric
             label="Settled value"
-            value={formatMoney(settled.reduce((n, e) => n + Number(e.total_cents), 0))}
+            value={formatTotals(
+              settled.map((e) => ({ cents: Number(e.total_cents), currency: e.currency })),
+              access.currency,
+            )}
           />
         </div>
       )}
@@ -73,6 +86,7 @@ export function RestaurantSection({ kind }: { kind: "settlements" | "reports" | 
           <p className="mt-1 inline-flex rounded-full bg-amber-50 px-3 py-1 text-sm font-semibold capitalize text-amber-900">
             {access.status}
           </p>
+          <CurrencySetting access={access} />
           <p className="mt-5 text-sm leading-6 text-slate-600">
             PayHero payments are being connected to each restaurant's own Till or Paybill. Payro
             must verify and link the restaurant's registered PayHero channel before customers can
@@ -97,7 +111,7 @@ export function RestaurantSection({ kind }: { kind: "settlements" | "reports" | 
             {expenses.map((e) => (
               <tr key={e.id} className="border-t">
                 <td className="py-4 font-medium">{e.merchant}</td>
-                <td>{formatMoney(Number(e.total_cents))}</td>
+                <td>{formatMoney(Number(e.total_cents), e.currency)}</td>
                 <td className="capitalize">{e.status}</td>
                 <td>{new Date(e.created_at).toLocaleDateString()}</td>
               </tr>
@@ -114,5 +128,86 @@ function Metric({ label, value }: { label: string; value: string }) {
       <p className="text-sm text-slate-500">{label}</p>
       <p className="mt-2 text-2xl font-semibold">{value}</p>
     </article>
+  );
+}
+
+function CurrencySetting({ access }: { access: RestaurantAccess }) {
+  const client = useQueryClient();
+  const [value, setValue] = useState<RestaurantCurrency>(access.currency);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<{ text: string; error?: boolean } | null>(null);
+  const canEdit = access.role === "owner" || access.role === "manager";
+  const changed = value !== access.currency;
+
+  async function save() {
+    setBusy(true);
+    setNote(null);
+    try {
+      const { error } = await getSupabase()!.rpc("set_restaurant_currency", {
+        _restaurant_id: access.id,
+        _currency: value,
+      });
+      if (error) throw error;
+      await client.invalidateQueries();
+      setNote({ text: `New bills will be in ${CURRENCY_NAMES[value]}.` });
+    } catch (error) {
+      setNote({
+        text: error instanceof Error ? error.message : "Could not change the currency.",
+        error: true,
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="mt-6 border-t border-slate-100 pt-5">
+      <label htmlFor="restaurant-currency" className="text-sm text-slate-500">
+        Currency
+      </label>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <select
+          id="restaurant-currency"
+          value={value}
+          disabled={!canEdit || busy}
+          onChange={(e) => setValue(e.target.value as RestaurantCurrency)}
+          className="h-10 rounded-xl border bg-white px-3 text-sm disabled:opacity-60"
+        >
+          {RESTAURANT_CURRENCIES.map((c) => (
+            <option key={c} value={c}>
+              {CURRENCY_NAMES[c]}
+            </option>
+          ))}
+        </select>
+        {canEdit && (
+          <button
+            type="button"
+            onClick={save}
+            disabled={!changed || busy}
+            className="h-10 rounded-xl bg-emerald-800 px-4 text-sm font-semibold text-white disabled:opacity-50"
+          >
+            {busy ? "Saving…" : "Save currency"}
+          </button>
+        )}
+      </div>
+      <p className="mt-2 text-xs leading-5 text-slate-500">
+        New bills use this currency. Bills you already created keep theirs, and amounts are never
+        converted between currencies.
+        {!canEdit && " Only an owner or manager can change it."}
+      </p>
+      {value === "UGX" && (
+        <p className="mt-2 text-xs leading-5 text-amber-800">
+          M-Pesa through PayHero only takes KES, so guests can't pay UGX bills by M-Pesa yet.
+        </p>
+      )}
+      {note && (
+        <p
+          role="status"
+          className={`mt-2 text-sm ${note.error ? "text-red-700" : "text-emerald-900"}`}
+        >
+          {note.text}
+        </p>
+      )}
+    </div>
   );
 }

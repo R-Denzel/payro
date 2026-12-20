@@ -382,16 +382,29 @@ function useInvalidateAll() {
 export function useUpdateProfile() {
   const invalidate = useInvalidateAll();
   return useMutation({
-    mutationFn: async (input: { full_name?: string; mpesa_number?: string | null }) => {
+    mutationFn: async (input: {
+      full_name?: string;
+      mpesa_number?: string | null;
+      country?: string;
+      currency?: string;
+    }) => {
       const changes = {
         ...(input.full_name !== undefined && { full_name: input.full_name.trim() }),
         ...(input.mpesa_number !== undefined && { mpesa_number: input.mpesa_number }),
+        ...(input.country !== undefined && { country: input.country }),
+        ...(input.currency !== undefined && { currency: input.currency }),
       };
       const profile = unwrap<Profile>(
         await db().from("profiles").update(changes).eq("id", currentUserId()).select("*").single(),
       );
       const session = getStoredSession();
-      if (session) persistSession({ ...session, fullName: profile.full_name });
+      if (session)
+        persistSession({
+          ...session,
+          fullName: profile.full_name,
+          country: profile.country ?? session.country,
+          currency: profile.currency ?? session.currency,
+        });
       return profile;
     },
     onSuccess: invalidate,

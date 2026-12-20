@@ -4,9 +4,10 @@ import { useEffect, useState } from "react";
 import { RestaurantShell } from "@/components/payro/RestaurantPortal";
 import { requireRestaurant } from "@/lib/restaurant-auth";
 import { getSupabase } from "@/lib/supabase";
-import { Check, Copy, QrCode, Share2 } from "lucide-react";
+import { Check, Copy, Printer, QrCode, Share2 } from "lucide-react";
 import QRCode from "qrcode";
 import { copyText } from "@/lib/utils";
+import { printQrCode } from "@/lib/print-qr";
 
 export const Route = createFileRoute("/restaurant/sessions")({
   ssr: false,
@@ -137,7 +138,7 @@ function Sessions() {
                 {new Date(g.created_at).toLocaleDateString()}
               </p>
               <InviteGuest groupId={g.id} />
-              <SessionShare groupId={g.id} />
+              <SessionShare groupId={g.id} sessionName={g.name} restaurantName={q.data!.r.name} />
             </div>
             <a
               href={`/restaurant/bills?session=${g.id}`}
@@ -157,7 +158,15 @@ function Sessions() {
   );
 }
 
-function SessionShare({ groupId }: { groupId: string }) {
+function SessionShare({
+  groupId,
+  sessionName,
+  restaurantName,
+}: {
+  groupId: string;
+  sessionName: string;
+  restaurantName?: string;
+}) {
   const [inviteUrl, setInviteUrl] = useState("");
   const [qr, setQr] = useState("");
   const [notice, setNotice] = useState("");
@@ -204,6 +213,20 @@ function SessionShare({ groupId }: { groupId: string }) {
     }
   }
 
+  async function printInvite() {
+    setNotice("");
+    try {
+      await printQrCode({
+        url: inviteUrl,
+        title: restaurantName ? `${restaurantName} · ${sessionName}` : sessionName,
+        caption: "Scan to join and pick what you had",
+        footnote: "Expires in 14 days. Up to 100 guests can join.",
+      });
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not open the print dialog.");
+    }
+  }
+
   return (
     <div className="mt-3">
       <button
@@ -246,6 +269,14 @@ function SessionShare({ groupId }: { groupId: string }) {
             >
               {copied ? <Check size={13} /> : <Copy size={13} />}
               {copied ? "Copied" : "Copy invite link"}
+            </button>
+            <button
+              type="button"
+              onClick={printInvite}
+              className="mt-2 ml-2 inline-flex h-8 items-center gap-1.5 rounded-lg border border-emerald-900/15 bg-white px-3 text-xs font-semibold text-emerald-900"
+            >
+              <Printer size={13} />
+              Print QR code
             </button>
             <p className="mt-2 text-[11px] text-slate-500">
               Expires in 14 days; up to 100 guests can join.

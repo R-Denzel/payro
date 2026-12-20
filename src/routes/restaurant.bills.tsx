@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { RestaurantShell } from "@/components/payro/RestaurantPortal";
-import { requireRestaurant } from "@/lib/restaurant-auth";
+import { requireRestaurant, restaurantCurrency } from "@/lib/restaurant-auth";
 import { getSupabase } from "@/lib/supabase";
 import { formatMoney, parseMoney } from "@/lib/money";
 import { prepareReceiptImage } from "@/lib/image";
@@ -49,10 +49,11 @@ function Bills() {
         .single();
       if (me) throw me;
       const r = Array.isArray(m.restaurants) ? m.restaurants[0] : m.restaurants;
+      const currency = await restaurantCurrency(r.id);
       const [{ data: bills, error }, { data: sessions, error: se }] = await Promise.all([
         c
           .from("expenses")
-          .select("id,merchant,total_cents,status,created_at,groups(name)")
+          .select("id,merchant,currency,total_cents,status,created_at,groups(name)")
           .eq("restaurant_id", r.id)
           .order("created_at", { ascending: false }),
         c.from("restaurant_sessions").select("group_id").eq("restaurant_id", r.id),
@@ -68,7 +69,7 @@ function Bills() {
             .order("created_at", { ascending: false })
         : { data: [], error: null };
       if (ge) throw ge;
-      return { r, role: m.role, bills: bills ?? [], groups: groups ?? [] };
+      return { r, currency, role: m.role, bills: bills ?? [], groups: groups ?? [] };
     },
   });
 
@@ -127,6 +128,7 @@ function Bills() {
   const serviceCents = parseMoney(service) ?? 0;
   const taxCents = parseMoney(tax) ?? 0;
   const totalCents = parseMoney(form.amount) ?? 0;
+  const cur = q.data?.currency ?? "KES";
   const receiptMatches = !receipt || subtotalCents + serviceCents + taxCents === totalCents;
 
   async function create(e: React.FormEvent) {
@@ -158,14 +160,14 @@ function Bills() {
         throw new Error("This session has no guests to share the bill with yet.");
       const totalKes = totalCents / 100;
       if (!Number.isSafeInteger(totalKes) || totalKes <= 0) {
-        throw new Error("Enter a whole-shilling bill total for M-Pesa payments.");
+        throw new Error("Enter a whole-shilling bill total.");
       }
       if (receipt && !receiptMatches)
         throw new Error(
           "Receipt items, service, and tax must add up to the bill total. Review the amounts first.",
         );
       if (totalKes < members.length) {
-        throw new Error("The bill total must include at least KES 1 for every guest share.");
+        throw new Error(`The bill total must include at least ${cur} 1 for every guest share.`);
       }
       const cents = totalCents;
       const baseShareCents = Math.floor(cents / members.length);
@@ -224,6 +226,7 @@ function Bills() {
         name: q.data!.r.name,
         role: q.data!.role,
         status: q.data!.r.status,
+        currency: q.data!.currency,
       }}
     >
       <h1 className="text-3xl font-semibold">Restaurant bills</h1>
@@ -300,7 +303,7 @@ function Bills() {
             </select>
           </label>
           <label className="text-sm font-semibold">
-            Bill total (KES)
+            Bill total ({cur})
             <input
               required
               min="1"
@@ -325,7 +328,7 @@ function Bills() {
             <div className="mt-3 hidden grid-cols-[1fr_90px_130px_auto] gap-2 px-3 text-[10px] font-semibold uppercase tracking-wide text-slate-500 sm:grid">
               <span>Item</span>
               <span>Qty</span>
-              <span>Line total (KES)</span>
+              <span>Line total ({cur})</span>
               <span></span>
             </div>
             <div className="mt-3 grid gap-2">
@@ -396,7 +399,7 @@ function Bills() {
             </div>
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
               <label className="text-xs font-semibold">
-                Service charge (KES)
+                Service charge ({cur})
                 <input
                   type="number"
                   min="0"
@@ -407,7 +410,7 @@ function Bills() {
                 />
               </label>
               <label className="text-xs font-semibold">
-                Tax added (KES)
+                Tax added ({cur})
                 <input
                   type="number"
                   min="0"
@@ -419,8 +422,8 @@ function Bills() {
               </label>
             </div>
             <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-sm">
-              <span>Items: {formatMoney(subtotalCents)}</span>
-              <span>Service + tax: {formatMoney(serviceCents + taxCents)}</span>
+              <span>Items: {formatMoney(subtotalCents, cur)}</span>
+              <span>Service + tax: {formatMoney(serviceCents + taxCents, cur)}</span>
               <span
                 className={
                   receiptMatches ? "font-semibold text-emerald-800" : "font-semibold text-amber-800"
@@ -428,7 +431,7 @@ function Bills() {
               >
                 {receiptMatches
                   ? "Matches bill total"
-                  : `Items and charges total ${formatMoney(subtotalCents + serviceCents + taxCents)} — reconcile before publishing`}
+                  : `Items and charges total ${formatMoney(subtotalCents + serviceCents + taxCents, cur)} — reconcile before publishing`}
               </span>
             </div>
           </div>
@@ -469,7 +472,7 @@ function Bills() {
               <tr key={b.id} className="border-t">
                 <td className="py-4 font-semibold">{b.merchant}</td>
                 <td>{(Array.isArray(b.groups) ? b.groups[0] : b.groups)?.name ?? "—"}</td>
-                <td>{formatMoney(Number(b.total_cents))}</td>
+                <td>{formatMoney(Number(b.total_cents), b.currency)}</td>
                 <td className="capitalize">{b.status}</td>
                 <td>{new Date(b.created_at).toLocaleDateString()}</td>
               </tr>

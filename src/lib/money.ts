@@ -14,6 +14,26 @@ export function formatSignedMoney(cents: number, currency = "KES"): string {
   return `${cents > 0 ? "+" : "-"}${formatMoney(Math.abs(cents), currency)}`;
 }
 
+/**
+ * Totals that may span currencies, e.g. after a restaurant switches from KES to UGX.
+ * Each currency is summed on its own and never converted: "UGX 50,000 + KES 1,200".
+ * With no amounts, shows zero in `fallback`.
+ */
+export function formatTotals(
+  amounts: { cents: number; currency?: string | null }[],
+  fallback = "KES",
+): string {
+  const sums = new Map<string, number>();
+  for (const a of amounts) {
+    const c = a.currency || fallback;
+    sums.set(c, (sums.get(c) ?? 0) + a.cents);
+  }
+  if (!sums.size) return formatMoney(0, fallback);
+  // The main currency first, then the rest.
+  const order = [...sums.keys()].sort((a, b) => (a === fallback ? -1 : b === fallback ? 1 : 0));
+  return order.map((c) => formatMoney(sums.get(c)!, c)).join(" + ");
+}
+
 // "1,250.50" -> 125050. Returns null for empty/invalid input.
 export function parseMoney(input: string): number | null {
   const cleaned = input.replace(/[^\d.]/g, "");

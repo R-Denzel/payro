@@ -26,7 +26,7 @@ const SYSTEM_PROMPT = `You read photos of receipts and bills for Payro, a bill-s
 Extract:
 - is_receipt: false if the image is not a receipt or bill (then leave the other fields empty or zero).
 - merchant: the business name as printed, in normal capitalisation.
-- currency: ISO 4217 code. Receipts showing "Ksh", "KES" or no symbol from a Kenyan business are KES.
+- currency: ISO 4217 code. Receipts showing "Ksh", "KES" or no symbol from a Kenyan business are KES; "USh", "UGX" or a Ugandan business are UGX.
 - items: one entry per purchased line. name is short and readable (expand obvious abbreviations), qty is the quantity, line_total is the amount for that whole line (qty x unit price), as printed.
 - service_charge: any service charge or tip added on top of the items, else 0.
 - tax_added: tax ONLY if it is added on top of the item prices. Kenyan receipts usually show VAT as already included in prices ("VAT incl." or a VAT breakdown at the bottom) - in that case tax_added is 0.

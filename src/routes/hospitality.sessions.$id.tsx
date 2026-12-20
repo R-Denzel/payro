@@ -1,6 +1,8 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import QRCode from "qrcode";
+import { copyText } from "@/lib/utils";
+import { printQrCode } from "@/lib/print-qr";
 import { useOutlet } from "@/components/hospitality/Shell";
 import {
   Empty,
@@ -100,7 +102,11 @@ function SessionPage() {
       }
     >
       <ErrorLine error={closeSession.error} />
-      <Share token={s.join_token} open={s.status === "open"} />
+      <Share
+        token={s.join_token}
+        open={s.status === "open"}
+        title={`Table ${s.table_label ?? ""}`.trim()}
+      />
       <GuestsCard
         sessionId={s.id}
         guests={guests.data ?? []}
@@ -118,9 +124,18 @@ function SessionPage() {
   );
 }
 
-function Share({ token, open }: { token: string; open: boolean }) {
+function Share({ token, open, title }: { token: string; open: boolean; title: string }) {
   const url = typeof window === "undefined" ? "" : `${window.location.origin}/g/${token}`;
   const [img, setImg] = useState("");
+  const [note, setNote] = useState("");
+  const copy = () =>
+    copyText(url)
+      .then(() => setNote("Link copied."))
+      .catch(() => setNote("Could not copy the link. Select it above and copy it."));
+  const print = () =>
+    printQrCode({ url, title, caption: "Scan to join this table and pick what you had" }).catch(
+      (e: unknown) => setNote(e instanceof Error ? e.message : "Could not open the print dialog."),
+    );
   useEffect(() => {
     if (url)
       QRCode.toDataURL(url, { margin: 1, width: 220 })
@@ -144,9 +159,19 @@ function Share({ token, open }: { token: string; open: boolean }) {
           </p>
         )}
         {open && (
-          <button className={btnGhost} onClick={() => navigator.clipboard?.writeText(url)}>
-            Copy link
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button className={btnGhost} onClick={copy}>
+              Copy link
+            </button>
+            <button className={btnGhost} onClick={print}>
+              Print QR code
+            </button>
+          </div>
+        )}
+        {note && (
+          <p role="status" className="text-xs text-slate-600">
+            {note}
+          </p>
         )}
       </div>
     </section>

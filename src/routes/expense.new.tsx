@@ -70,7 +70,7 @@ function NewExpense() {
   const [weights, setWeights] = useState<Record<string, string>>({});
   const [claims, setClaims] = useState<Record<number, string[]>>({});
   const [localError, setLocalError] = useState<string | null>(null);
-  const currency = draft?.currency ?? "KES";
+  const currency = draft?.currency ?? getStoredSession()?.currency ?? "KES";
 
   const group = groups.data?.find((g) => g.id === groupId) ?? null;
 

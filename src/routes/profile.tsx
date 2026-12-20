@@ -46,14 +46,6 @@ function Profile() {
       { icon: BarChart3, label: "Spending insights", to: "/analytics" },
       { icon: QrCode, label: "My QR code", to: "/qr" },
     ],
-    [
-      {
-        icon: Globe,
-        label: "Country & Currency",
-        meta: p ? `${p.country} · ${p.currency}` : "",
-        to: "/profile",
-      },
-    ],
   ];
 
   const logout = async () => {
@@ -142,15 +134,35 @@ function Profile() {
                 </div>
                 <div className="flex-1">
                   <p className="text-sm font-semibold text-navy">{it.label}</p>
-                  {"meta" in it && it.meta && (
-                    <p className="text-xs text-muted-foreground">{it.meta}</p>
-                  )}
                 </div>
                 <ChevronRight className="h-4 w-4 text-muted-foreground" />
               </Link>
             ))}
           </div>
         ))}
+
+        <div className="mt-4 rounded-2xl bg-white border border-border p-4 flex items-center gap-3">
+          <div className="h-9 w-9 rounded-xl flex items-center justify-center bg-surface text-navy">
+            <Globe className="h-4.5 w-4.5" />
+          </div>
+          <label htmlFor="profile-currency" className="flex-1">
+            <p className="text-sm font-semibold text-navy">Country & currency</p>
+            <p className="text-xs text-muted-foreground">Used for new expenses and requests</p>
+          </label>
+          <select
+            id="profile-currency"
+            value={p?.currency === "UGX" ? "UGX" : "KES"}
+            disabled={!p || update.isPending}
+            onChange={(e) => {
+              const currency = e.target.value;
+              update.mutate({ currency, country: currency === "UGX" ? "UG" : "KE" });
+            }}
+            className="h-9 rounded-lg border border-border bg-white px-2 text-sm text-navy"
+          >
+            <option value="KES">Kenya · KES</option>
+            <option value="UGX">Uganda · UGX</option>
+          </select>
+        </div>
 
         <button
           onClick={logout}

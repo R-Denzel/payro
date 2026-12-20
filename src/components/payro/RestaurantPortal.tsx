@@ -25,7 +25,7 @@ export function RestaurantShell({
   access,
   children,
 }: {
-  access: RestaurantAccess;
+  access: Omit<RestaurantAccess, "currency"> & Partial<Pick<RestaurantAccess, "currency">>;
   children: ReactNode;
 }) {
   const navigate = useNavigate();

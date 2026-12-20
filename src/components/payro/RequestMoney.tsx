@@ -5,6 +5,7 @@ import { FieldError } from "@/components/payro/States";
 import { useProfile, useUpdateProfile } from "@/lib/data";
 import { formatMoney } from "@/lib/money";
 import { formatLocal, requestUrl, smsLink, toMsisdn, whatsappLink } from "@/lib/mpesa";
+import { copyText } from "@/lib/utils";
 
 /** The number people pay the current user on: their saved M-Pesa number, else their login phone. */
 export function usePayoutNumber() {
@@ -103,7 +104,7 @@ export function ShareRequestPanel({
 
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(text);
+      await copyText(text);
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
     } catch {
@@ -113,7 +114,7 @@ export function ShareRequestPanel({
 
   const copyLink = async () => {
     try {
-      await navigator.clipboard.writeText(url);
+      await copyText(url);
       setCopiedLink(true);
       setTimeout(() => setCopiedLink(false), 1800);
     } catch {

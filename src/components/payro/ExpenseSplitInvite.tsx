@@ -4,6 +4,7 @@ import QRCode from "qrcode";
 import { Check, Copy, QrCode, RefreshCw } from "lucide-react";
 import { createExpenseSplitInvite } from "@/lib/data";
 import { FieldError } from "@/components/payro/States";
+import { copyText } from "@/lib/utils";
 
 export function ExpenseSplitInvite({ expenseId }: { expenseId: string }) {
   const [token, setToken] = useState<string | null>(null);
@@ -37,7 +38,7 @@ export function ExpenseSplitInvite({ expenseId }: { expenseId: string }) {
     if (!link) return;
     setQrError(null);
     try {
-      await navigator.clipboard.writeText(link);
+      await copyText(link);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
     } catch (error) {
