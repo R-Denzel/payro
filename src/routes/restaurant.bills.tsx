@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import { RestaurantShell } from "@/components/payro/RestaurantPortal";
 import { requireRestaurant, restaurantCurrency } from "@/lib/restaurant-auth";
 import { getSupabase } from "@/lib/supabase";
@@ -34,6 +34,7 @@ function Bills() {
   const [items, setItems] = useState<{ name: string; qty: string; price: string }[]>([]);
   const [service, setService] = useState("0");
   const [tax, setTax] = useState("0");
+  const [openBill, setOpenBill] = useState<string | null>(null);
   const q = useQuery({
     queryKey: ["restaurant-bills"],
     queryFn: async () => {
@@ -315,7 +316,9 @@ function Bills() {
               className="mt-2 h-11 w-full rounded-xl border px-3"
             />
             <span className="mt-1 block text-xs font-normal text-slate-500">
-              Whole Kenyan shillings for M-Pesa.
+              {cur === "UGX"
+                ? "Whole shillings for MTN MoMo and Airtel Money."
+                : "Whole shillings for M-Pesa."}
             </span>
           </label>
         </div>
@@ -465,17 +468,41 @@ function Bills() {
               <th>Total</th>
               <th>Status</th>
               <th>Created</th>
+              <th></th>
             </tr>
           </thead>
           <tbody>
             {q.data!.bills.map((b) => (
-              <tr key={b.id} className="border-t">
-                <td className="py-4 font-semibold">{b.merchant}</td>
-                <td>{(Array.isArray(b.groups) ? b.groups[0] : b.groups)?.name ?? "—"}</td>
-                <td>{formatMoney(Number(b.total_cents), b.currency)}</td>
-                <td className="capitalize">{b.status}</td>
-                <td>{new Date(b.created_at).toLocaleDateString()}</td>
-              </tr>
+              <Fragment key={b.id}>
+                <tr className="border-t">
+                  <td className="py-4 font-semibold">{b.merchant}</td>
+                  <td>{(Array.isArray(b.groups) ? b.groups[0] : b.groups)?.name ?? "—"}</td>
+                  <td>{formatMoney(Number(b.total_cents), b.currency)}</td>
+                  <td className="capitalize">{b.status}</td>
+                  <td>{new Date(b.created_at).toLocaleDateString()}</td>
+                  <td className="text-right">
+                    <button
+                      type="button"
+                      aria-expanded={openBill === b.id}
+                      onClick={() => setOpenBill(openBill === b.id ? null : b.id)}
+                      className="text-xs font-semibold text-emerald-900"
+                    >
+                      {openBill === b.id ? "Hide guests" : "Guests"}
+                    </button>
+                  </td>
+                </tr>
+                {openBill === b.id && (
+                  <tr>
+                    <td colSpan={6} className="pb-4">
+                      <BillShares
+                        expenseId={b.id}
+                        currency={b.currency}
+                        canTakeCash={q.data!.role === "owner" || q.data!.role === "manager"}
+                      />
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
             ))}
           </tbody>
         </table>
@@ -484,6 +511,113 @@ function Bills() {
         )}
       </div>
     </RestaurantShell>
+  );
+}
+
+/** Each guest's share of a bill, with "Paid in cash" for owners and managers. */
+function BillShares({
+  expenseId,
+  currency,
+  canTakeCash,
+}: {
+  expenseId: string;
+  currency: string;
+  canTakeCash: boolean;
+}) {
+  const client = useQueryClient();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const shares = useQuery({
+    queryKey: ["restaurant-bill-shares", expenseId],
+    queryFn: async () => {
+      const { data, error } = await getSupabase()!.rpc("restaurant_bill_shares", {
+        _expense_id: expenseId,
+      });
+      if (error) throw error;
+      return (data ?? []) as {
+        participant_id: string;
+        name: string;
+        amount_due_cents: number;
+        amount_paid_cents: number;
+        status: string;
+      }[];
+    },
+  });
+
+  async function takeCash(participantId: string, name: string, cents: number) {
+    if (!window.confirm(`Mark ${name}'s ${formatMoney(cents, currency)} as paid in cash?`)) return;
+    setBusy(participantId);
+    setError("");
+    try {
+      const { error } = await getSupabase()!.rpc("record_payment", {
+        _participant_id: participantId,
+        _provider: "cash",
+      });
+      if (error) throw error;
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ["restaurant-bill-shares", expenseId] }),
+        client.invalidateQueries({ queryKey: ["restaurant-bills"] }),
+      ]);
+    } catch (e) {
+      setError(getErrorMessage(e, "Could not record the cash payment."));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  if (shares.isLoading) return <p className="text-sm text-slate-500">Loading guests…</p>;
+  if (shares.error)
+    return (
+      <p role="alert" className="text-sm text-red-700">
+        {getErrorMessage(shares.error, "Could not load guests.")}
+      </p>
+    );
+  if (!shares.data?.length) return <p className="text-sm text-slate-500">No guests yet.</p>;
+  return (
+    <div className="rounded-2xl bg-slate-50 p-3">
+      <ul className="divide-y divide-slate-200">
+        {shares.data.map((s) => {
+          const left = Number(s.amount_due_cents) - Number(s.amount_paid_cents);
+          return (
+            <li key={s.participant_id} className="flex flex-wrap items-center gap-3 py-2 text-sm">
+              <span className="flex-1 font-medium">{s.name}</span>
+              <span>{formatMoney(Number(s.amount_due_cents), currency)}</span>
+              {left <= 0 ? (
+                <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-900">
+                  Paid
+                </span>
+              ) : (
+                <>
+                  <span className="text-xs text-amber-800">
+                    {formatMoney(left, currency)} to pay
+                  </span>
+                  {canTakeCash && (
+                    <button
+                      type="button"
+                      onClick={() => takeCash(s.participant_id, s.name, left)}
+                      disabled={busy !== null}
+                      className="h-8 rounded-lg bg-emerald-800 px-3 text-xs font-semibold text-white disabled:opacity-50"
+                    >
+                      {busy === s.participant_id ? "Saving…" : "Paid in cash"}
+                    </button>
+                  )}
+                </>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {!canTakeCash && (
+        <p className="mt-2 text-xs text-slate-500">
+          Ask an owner or manager to mark cash payments.
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="mt-2 text-sm text-red-700">
+          {error}
+        </p>
+      )}
+    </div>
   );
 }
 

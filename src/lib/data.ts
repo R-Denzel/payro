@@ -573,6 +573,85 @@ export function usePayHeroPaymentStatus(paymentId: string | null) {
   });
 }
 
+export type OnlineMethod = "mpesa" | "card" | "mtn" | "airtel";
+
+/** How a guest can pay a restaurant bill: the methods the restaurant takes that fit its currency. */
+export function useRestaurantPaymentOptions(participantId: string | null) {
+  return useQuery({
+    queryKey: ["restaurant-payment-options", participantId],
+    enabled: Boolean(participantId),
+    queryFn: async () => {
+      const rows = unwrap<
+        { restaurant_name: string; currency: string; methods: PaymentProvider[]; online: boolean }[]
+      >(await db().rpc("restaurant_payment_options", { _participant_id: participantId! }));
+      return rows[0] ?? { restaurant_name: "", currency: "KES", methods: ["cash"], online: false };
+    },
+  });
+}
+
+async function invokeIntaSend<T>(body: Record<string, unknown>, fallback: string): Promise<T> {
+  const { data, error } = await db().functions.invoke("intasend-pay", { body });
+  if (error) {
+    let detail = error.message;
+    if (error.context instanceof Response) {
+      const payload = await error.context
+        .clone()
+        .json()
+        .catch(() => null);
+      if (payload?.error) detail = String(payload.error);
+    }
+    throw new Error(detail || fallback);
+  }
+  return data as T;
+}
+
+/** Starts an IntaSend payment: a phone prompt (M-Pesa, MTN, Airtel) or a card page to open. */
+export function useStartOnlinePayment() {
+  const invalidate = useInvalidateAll();
+  return useMutation({
+    mutationFn: async (input: {
+      participantId: string;
+      method: OnlineMethod;
+      phoneNumber?: string;
+      returnUrl?: string;
+    }) => {
+      const data = await invokeIntaSend<{ paymentId?: string; checkoutUrl?: string }>(
+        { action: "start", ...input },
+        "Could not start the payment.",
+      );
+      if (!data?.paymentId) throw new Error("The payment service did not return a payment.");
+      return { paymentId: data.paymentId, checkoutUrl: data.checkoutUrl ?? null };
+    },
+    onSuccess: invalidate,
+  });
+}
+
+/** Waits for IntaSend to confirm or reject a payment, asking it directly as well as the webhook. */
+export function useOnlinePaymentStatus(paymentId: string | null) {
+  return useQuery({
+    queryKey: ["online-payment-status", paymentId],
+    enabled: Boolean(paymentId),
+    refetchInterval: (query) =>
+      !query.state.data || query.state.data.status === "pending" ? 4000 : false,
+    queryFn: async () => {
+      const data = await invokeIntaSend<{
+        status?: string;
+        amountCents?: number;
+        currency?: string;
+        method?: PaymentProvider;
+        to?: string | null;
+      }>({ action: "check", paymentId }, "Could not check the payment.");
+      return {
+        status: (data?.status ?? "pending") as "pending" | "success" | "failed" | "cancelled",
+        amountCents: data?.amountCents ?? 0,
+        currency: data?.currency ?? "KES",
+        method: data?.method ?? "card",
+        to: data?.to ?? null,
+      };
+    },
+  });
+}
+
 // Returns the pay-link token for one person's share (reused while it's still valid).
 export function useCreatePaymentRequest() {
   const invalidate = useInvalidateAll();

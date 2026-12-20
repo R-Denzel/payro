@@ -87,11 +87,7 @@ export function RestaurantSection({ kind }: { kind: "settlements" | "reports" | 
             {access.status}
           </p>
           <CurrencySetting access={access} />
-          <p className="mt-5 text-sm leading-6 text-slate-600">
-            PayHero payments are being connected to each restaurant's own Till or Paybill. Payro
-            must verify and link the restaurant's registered PayHero channel before customers can
-            pay by M-Pesa. Contact Payro support if your restaurant's channel needs to be linked.
-          </p>
+          <PaymentMethodsSetting access={access} />
         </div>
       )}
       <div className="mt-6 overflow-x-auto rounded-3xl bg-white p-5">
@@ -195,10 +191,125 @@ function CurrencySetting({ access }: { access: RestaurantAccess }) {
         converted between currencies.
         {!canEdit && " Only an owner or manager can change it."}
       </p>
-      {value === "UGX" && (
-        <p className="mt-2 text-xs leading-5 text-amber-800">
-          M-Pesa through PayHero only takes KES, so guests can't pay UGX bills by M-Pesa yet.
+      <p className="mt-2 text-xs leading-5 text-slate-500">
+        KES bills can be paid by M-Pesa or card, and UGX bills by MTN MoMo or Airtel Money. Cash
+        works for both.
+      </p>
+      {note && (
+        <p
+          role="status"
+          className={`mt-2 text-sm ${note.error ? "text-red-700" : "text-emerald-900"}`}
+        >
+          {note.text}
         </p>
+      )}
+    </div>
+  );
+}
+
+const METHOD_LABELS: Record<string, { name: string; currency: RestaurantCurrency | null }> = {
+  mpesa: { name: "M-Pesa", currency: "KES" },
+  card: { name: "Card (Visa, Mastercard)", currency: "KES" },
+  mtn: { name: "MTN MoMo", currency: "UGX" },
+  airtel: { name: "Airtel Money", currency: "UGX" },
+  cash: { name: "Cash at the counter", currency: null },
+};
+
+/** Which methods guests see when they settle a bill, and whether online payments are linked. */
+function PaymentMethodsSetting({ access }: { access: RestaurantAccess }) {
+  const client = useQueryClient();
+  const canEdit = access.role === "owner" || access.role === "manager";
+  const q = useQuery({
+    queryKey: ["restaurant-payment-methods", access.id],
+    queryFn: async () => {
+      const { data, error } = await getSupabase()!
+        .from("restaurants")
+        .select("accepted_payment_methods,intasend_wallet_id")
+        .eq("id", access.id)
+        .single();
+      if (error) throw error;
+      return {
+        accepted: (data.accepted_payment_methods ?? []) as string[],
+        linked: Boolean(data.intasend_wallet_id),
+      };
+    },
+  });
+  const available = Object.keys(METHOD_LABELS).filter((m) => {
+    const c = METHOD_LABELS[m].currency;
+    return c === null || c === access.currency;
+  });
+  const [picked, setPicked] = useState<string[] | null>(null);
+  const mine = (q.data?.accepted ?? []).filter((m) => available.includes(m));
+  const current = picked ?? (mine.length ? mine : available);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<{ text: string; error?: boolean } | null>(null);
+
+  async function save() {
+    setBusy(true);
+    setNote(null);
+    try {
+      // Keep any choices for the other currency, so switching currency doesn't lose them.
+      const other = (q.data?.accepted ?? []).filter((m) => !available.includes(m));
+      const { error } = await getSupabase()!
+        .from("restaurants")
+        .update({ accepted_payment_methods: [...current, ...other] })
+        .eq("id", access.id);
+      if (error) throw error;
+      await client.invalidateQueries({ queryKey: ["restaurant-payment-methods", access.id] });
+      setPicked(null);
+      setNote({ text: "Saved. Guests see these methods when they settle up." });
+    } catch (error) {
+      setNote({
+        text: error instanceof Error ? error.message : "Could not save payment methods.",
+        error: true,
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (q.isLoading) return null;
+  if (q.error) return <p className="mt-6 text-sm text-red-700">{q.error.message}</p>;
+  return (
+    <div className="mt-6 border-t border-slate-100 pt-5">
+      <p className="text-sm text-slate-500">Payment methods guests can use</p>
+      <div className="mt-2 grid gap-2 sm:grid-cols-2">
+        {available.map((m) => (
+          <label
+            key={m}
+            className="flex items-center gap-2 rounded-xl border px-3 py-2 text-sm has-[:disabled]:opacity-60"
+          >
+            <input
+              type="checkbox"
+              checked={current.includes(m)}
+              disabled={!canEdit || busy}
+              onChange={(e) =>
+                setPicked(e.target.checked ? [...current, m] : current.filter((x) => x !== m))
+              }
+            />
+            {METHOD_LABELS[m].name}
+          </label>
+        ))}
+      </div>
+      {canEdit && (
+        <button
+          type="button"
+          onClick={save}
+          disabled={busy || picked === null || current.length === 0}
+          className="mt-3 h-10 rounded-xl bg-emerald-800 px-4 text-sm font-semibold text-white disabled:opacity-50"
+        >
+          {busy ? "Saving…" : "Save payment methods"}
+        </button>
+      )}
+      <p
+        className={`mt-2 text-xs leading-5 ${q.data!.linked ? "text-emerald-800" : "text-amber-800"}`}
+      >
+        {q.data!.linked
+          ? "Online payments are linked: money from M-Pesa, card, MTN and Airtel goes to your restaurant's Payro wallet."
+          : "Online payments aren't linked yet, so guests can only pay cash for now. Contact Payro support to link your restaurant's payout account."}
+      </p>
+      {!canEdit && (
+        <p className="mt-1 text-xs text-slate-500">Only an owner or manager can change these.</p>
       )}
       {note && (
         <p
