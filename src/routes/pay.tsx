@@ -49,7 +49,7 @@ const methods: {
 
 // Paying a restaurant: online on Pesapal's page, or cash.
 const ONLINE_CHOICES: Record<string, string> = {
-  KES: "M-Pesa or card",
+  KES: "M-Pesa, Airtel Money or card",
   UGX: "MTN MoMo, Airtel Money or card",
 };
 type RestaurantMethod = "online" | "cash";

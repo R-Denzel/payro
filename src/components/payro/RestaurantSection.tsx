@@ -194,8 +194,8 @@ function CurrencySetting({ access }: { access: RestaurantAccess }) {
         {!canEdit && " Only an owner or manager can change it."}
       </p>
       <p className="mt-2 text-xs leading-5 text-slate-500">
-        KES bills can be paid by M-Pesa or card, and UGX bills by MTN MoMo, Airtel Money or card.
-        Cash works for both.
+        KES bills can be paid by M-Pesa, Airtel Money or card, and UGX bills by MTN MoMo, Airtel
+        Money or card. Cash works for both.
       </p>
       {note && (
         <p
@@ -212,7 +212,7 @@ function CurrencySetting({ access }: { access: RestaurantAccess }) {
 const METHODS = ["online", "cash"] as const;
 /** What guests can choose from on Pesapal's page. */
 const ONLINE_CHOICES: Record<RestaurantCurrency, string> = {
-  KES: "M-Pesa or card",
+  KES: "M-Pesa, Airtel Money or card",
   UGX: "MTN MoMo, Airtel Money or card",
 };
 
