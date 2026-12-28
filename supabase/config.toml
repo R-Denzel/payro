@@ -420,8 +420,11 @@ verify_jwt = true
 [functions.payhero-callback]
 verify_jwt = false
 
-[functions.intasend-pay]
+[functions.pesapal-pay]
 verify_jwt = true
 
-[functions.intasend-webhook]
+[functions.pesapal-connect]
+verify_jwt = true
+
+[functions.pesapal-ipn]
 verify_jwt = false

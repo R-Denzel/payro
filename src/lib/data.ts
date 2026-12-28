@@ -104,7 +104,8 @@ export type Payment = {
   payer_id: string | null;
   amount_cents: number;
   currency: string;
-  provider: "mpesa" | "airtel" | "mtn" | "card" | "cash";
+  /** "online" until Pesapal says how the guest paid. */
+  provider: "mpesa" | "airtel" | "mtn" | "card" | "online" | "cash";
   provider_ref: string | null;
   note?: string | null;
   status: string;
@@ -573,26 +574,33 @@ export function usePayHeroPaymentStatus(paymentId: string | null) {
   });
 }
 
-export type OnlineMethod = "mpesa" | "card" | "mtn" | "airtel";
-
-/** How a guest can pay a restaurant bill: the methods the restaurant takes that fit its currency. */
+/** How a guest can pay a restaurant bill: online (on Pesapal's page), cash, or both. */
 export function useRestaurantPaymentOptions(participantId: string | null) {
   return useQuery({
     queryKey: ["restaurant-payment-options", participantId],
     enabled: Boolean(participantId),
     queryFn: async () => {
       const rows = unwrap<
-        { restaurant_name: string; currency: string; methods: PaymentProvider[]; online: boolean }[]
+        {
+          restaurant_name: string;
+          currency: string;
+          methods: ("online" | "cash")[];
+          online: boolean;
+        }[]
       >(await db().rpc("restaurant_payment_options", { _participant_id: participantId! }));
       return rows[0] ?? { restaurant_name: "", currency: "KES", methods: ["cash"], online: false };
     },
   });
 }
 
-async function invokeIntaSend<T>(body: Record<string, unknown>, fallback: string): Promise<T> {
-  const { data, error } = await db().functions.invoke("intasend-pay", { body });
+async function invokePesapal<T>(
+  name: "pesapal-pay" | "pesapal-connect",
+  body: Record<string, unknown>,
+  fallback: string,
+): Promise<T> {
+  const { data, error } = await db().functions.invoke(name, { body });
   if (error) {
-    let detail = error.message;
+    let detail = "";
     if (error.context instanceof Response) {
       const payload = await error.context
         .clone()
@@ -605,28 +613,24 @@ async function invokeIntaSend<T>(body: Record<string, unknown>, fallback: string
   return data as T;
 }
 
-/** Starts an IntaSend payment: a phone prompt (M-Pesa, MTN, Airtel) or a card page to open. */
+/** Starts (or reopens) an online payment and returns the Pesapal page to send the guest to. */
 export function useStartOnlinePayment() {
   const invalidate = useInvalidateAll();
   return useMutation({
-    mutationFn: async (input: {
-      participantId: string;
-      method: OnlineMethod;
-      phoneNumber?: string;
-      returnUrl?: string;
-    }) => {
-      const data = await invokeIntaSend<{ paymentId?: string; checkoutUrl?: string }>(
+    mutationFn: async (input: { participantId: string; returnUrl: string }) => {
+      const data = await invokePesapal<{ checkoutUrl?: string }>(
+        "pesapal-pay",
         { action: "start", ...input },
-        "Could not start the payment.",
+        "Could not start the payment. Please try again.",
       );
-      if (!data?.paymentId) throw new Error("The payment service did not return a payment.");
-      return { paymentId: data.paymentId, checkoutUrl: data.checkoutUrl ?? null };
+      if (!data?.checkoutUrl) throw new Error("The payment page could not be opened.");
+      return data.checkoutUrl;
     },
     onSuccess: invalidate,
   });
 }
 
-/** Waits for IntaSend to confirm or reject a payment, asking it directly as well as the webhook. */
+/** Waits for Pesapal to confirm or reject a payment, asking it directly as well as the IPN. */
 export function useOnlinePaymentStatus(paymentId: string | null) {
   return useQuery({
     queryKey: ["online-payment-status", paymentId],
@@ -634,21 +638,52 @@ export function useOnlinePaymentStatus(paymentId: string | null) {
     refetchInterval: (query) =>
       !query.state.data || query.state.data.status === "pending" ? 4000 : false,
     queryFn: async () => {
-      const data = await invokeIntaSend<{
+      const data = await invokePesapal<{
         status?: string;
+        checkoutUrl?: string | null;
         amountCents?: number;
         currency?: string;
         method?: PaymentProvider;
         to?: string | null;
-      }>({ action: "check", paymentId }, "Could not check the payment.");
+      }>("pesapal-pay", { action: "check", paymentId }, "Could not check the payment.");
       return {
-        status: (data?.status ?? "pending") as "pending" | "success" | "failed" | "cancelled",
+        // "review": Pesapal has the money, but it didn't fit the share (e.g. paid twice).
+        status: (data?.status ?? "pending") as
+          "pending" | "success" | "failed" | "cancelled" | "review",
+        checkoutUrl: data?.checkoutUrl ?? null,
         amountCents: data?.amountCents ?? 0,
         currency: data?.currency ?? "KES",
-        method: data?.method ?? "card",
+        method: data?.method ?? "online",
         to: data?.to ?? null,
       };
     },
+  });
+}
+
+/** Whether a restaurant has linked its own Pesapal account. The keys themselves never come back. */
+export function usePesapalLink(restaurantId: string) {
+  return useQuery({
+    queryKey: ["pesapal-link", restaurantId],
+    queryFn: async () => {
+      const rows = unwrap<{ linked: boolean; key_hint: string | null; linked_at: string | null }[]>(
+        await db().rpc("restaurant_pesapal_status", { _restaurant_id: restaurantId }),
+      );
+      return rows[0] ?? { linked: false, key_hint: null, linked_at: null };
+    },
+  });
+}
+
+/** Links (with keys) or unlinks (without) the restaurant's Pesapal account. Owners only. */
+export function useSetPesapalLink(restaurantId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (keys: { consumerKey: string; consumerSecret: string } | null) =>
+      invokePesapal<{ linked: boolean }>(
+        "pesapal-connect",
+        { action: keys ? "link" : "unlink", restaurantId, ...keys },
+        "Could not update Pesapal. Please try again.",
+      ),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["pesapal-link", restaurantId] }),
   });
 }
 

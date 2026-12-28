@@ -15,7 +15,6 @@ import {
   useRestaurantSessions,
   useSetPaymentNote,
   useStartOnlinePayment,
-  type OnlineMethod,
   type PaymentProvider,
 } from "@/lib/data";
 import { formatMoney } from "@/lib/money";
@@ -29,7 +28,7 @@ export const Route = createFileRoute("/pay")({
   ): { share?: string; group?: string; payment?: string } => ({
     share: typeof search.share === "string" ? search.share : undefined,
     group: typeof search.group === "string" ? search.group : undefined,
-    // Set when the card payment page sends the guest back.
+    // Set when Pesapal's page sends the guest back.
     payment: typeof search.payment === "string" ? search.payment : undefined,
   }),
   component: Pay,
@@ -48,22 +47,12 @@ const methods: {
   { id: "cash", name: "Cash", sub: "Paid in person", color: "bg-navy", initial: "C" },
 ];
 
-// Paying a restaurant: each method says what happens next.
-const restaurantMethods: Record<
-  PaymentProvider,
-  { name: string; sub: string; color: string; initial: string }
-> = {
-  mpesa: { name: "M-Pesa", sub: "Prompt on your phone", color: "bg-emerald-600", initial: "M" },
-  card: { name: "Card", sub: "Visa or Mastercard", color: "bg-sky-700", initial: "C" },
-  mtn: { name: "MTN MoMo", sub: "Prompt on your phone", color: "bg-yellow-500", initial: "M" },
-  airtel: { name: "Airtel Money", sub: "Prompt on your phone", color: "bg-red-600", initial: "A" },
-  cash: { name: "Cash", sub: "Pay at the counter", color: "bg-navy", initial: "$" },
+// Paying a restaurant: online on Pesapal's page, or cash.
+const ONLINE_CHOICES: Record<string, string> = {
+  KES: "M-Pesa or card",
+  UGX: "MTN MoMo, Airtel Money or card",
 };
-const PHONE_HINT: Partial<Record<PaymentProvider, { label: string; placeholder: string }>> = {
-  mpesa: { label: "M-Pesa phone number", placeholder: "0712 345 678" },
-  mtn: { label: "MTN MoMo phone number", placeholder: "0772 123 456" },
-  airtel: { label: "Airtel Money phone number", placeholder: "0752 123 456" },
-};
+type RestaurantMethod = "online" | "cash";
 
 function Pay() {
   const me = currentUserId();
@@ -76,13 +65,8 @@ function Pay() {
   const startOnline = useStartOnlinePayment();
   const [selected, setSelected] = useState<string | null>(search.share ?? null);
   const [method, setMethod] = useState<PaymentProvider>("mpesa");
-  const [restaurantMethod, setRestaurantMethod] = useState<PaymentProvider | null>(null);
+  const [restaurantMethod, setRestaurantMethod] = useState<RestaurantMethod | null>(null);
   const [reference, setReference] = useState("");
-  const [phoneNumber, setPhoneNumber] = useState("");
-  const [pendingPayment, setPendingPayment] = useState<{
-    id: string;
-    method: PaymentProvider;
-  } | null>(search.payment ? { id: search.payment, method: "card" } : null);
   const [done, setDone] = useState<{
     id: string;
     amount: number;
@@ -91,7 +75,7 @@ function Pay() {
     method: PaymentProvider;
     reference?: string;
   } | null>(null);
-  const online = useOnlinePaymentStatus(pendingPayment?.id ?? null);
+  const online = useOnlinePaymentStatus(search.payment ?? null);
   const onlineStatus = online.data?.status;
   useEffect(() => {
     if (onlineStatus === "success") {
@@ -120,7 +104,7 @@ function Pay() {
               (fromRestaurant ? session?.restaurant_name : undefined) ??
               personName(e.creator) ??
               "Someone",
-            // Restaurant bills are paid to the restaurant itself, through IntaSend or in cash.
+            // Restaurant bills are paid to the restaurant itself, through Pesapal or in cash.
             isRestaurant: Boolean(e.restaurant_id),
             amount: outstanding(p),
           };
@@ -132,16 +116,16 @@ function Pay() {
   const offered = options.data?.methods ?? [];
   // A restaurant bill outside a session still shows the restaurant, not the staff member.
   const payee = (debt?.isRestaurant && options.data?.restaurant_name) || debt?.to || "";
-  const chosen: PaymentProvider | null =
+  const chosen: RestaurantMethod | null =
     restaurantMethod && offered.includes(restaurantMethod)
       ? restaurantMethod
       : (offered[0] ?? null);
 
   const confirmation =
     done ??
-    (onlineStatus === "success" && pendingPayment && online.data
+    (onlineStatus === "success" && search.payment && online.data
       ? {
-          id: pendingPayment.id,
+          id: search.payment,
           amount: online.data.amountCents,
           to: online.data.to ?? "the restaurant",
           currency: online.data.currency,
@@ -153,24 +137,39 @@ function Pay() {
   if (confirmation)
     return <PaymentReceipt payment={confirmation} onDone={() => nav({ to: backTo })} />;
 
-  if (pendingPayment) {
-    const name = restaurantMethods[online.data?.method ?? pendingPayment.method].name;
-    const isCard = (online.data?.method ?? pendingPayment.method) === "card";
+  if (search.payment) {
+    const backToBill = () => nav({ to: "/pay", search: { share: search.share } });
+    const amount = online.data?.amountCents
+      ? ` ${formatMoney(online.data.amountCents, online.data.currency)}${online.data.to ? ` to ${online.data.to}` : ""}.`
+      : "";
+    const checkoutUrl = online.data?.checkoutUrl;
     return (
       <MobileFrame showNav={false}>
-        <TopBar back="/home" title={`${name} payment`} />
+        <TopBar back="/home" title="Online payment" />
         <div className="px-6 py-8 text-center">
-          {onlineStatus === "failed" || onlineStatus === "cancelled" ? (
+          {onlineStatus === "review" ? (
+            <>
+              <h2 className="text-xl font-bold text-navy">This payment needs checking</h2>
+              <p className="mt-2 text-sm text-muted-foreground">
+                Pesapal received your money, but it couldn't be added to this bill.{" "}
+                {online.data?.to ?? "The restaurant"} has been notified and can refund it. Please
+                speak to them before paying again.
+              </p>
+              <button
+                onClick={() => nav({ to: "/home" })}
+                className="mt-6 w-full h-14 rounded-2xl border border-border bg-white font-semibold text-navy"
+              >
+                Done
+              </button>
+            </>
+          ) : onlineStatus === "failed" || onlineStatus === "cancelled" ? (
             <>
               <h2 className="text-xl font-bold text-navy">Payment was not completed</h2>
               <p className="mt-2 text-sm text-muted-foreground">
-                No money was taken and nothing was recorded. You can try again.
+                Your share has not been marked paid. You can try again.
               </p>
               <button
-                onClick={() => {
-                  setPendingPayment(null);
-                  if (search.payment) nav({ to: "/pay", search: { share: search.share } });
-                }}
+                onClick={backToBill}
                 className="mt-6 w-full h-14 rounded-2xl payro-gradient text-white font-semibold"
               >
                 Back to bill
@@ -178,24 +177,27 @@ function Pay() {
             </>
           ) : (
             <>
-              <div className="mx-auto h-16 w-16 rounded-full bg-emerald-50 flex items-center justify-center text-2xl font-bold text-emerald-700">
-                {name.charAt(0)}
-              </div>
-              <h2 className="mt-5 text-xl font-bold text-navy">
-                {isCard ? "Confirming your card payment" : "Check your phone"}
-              </h2>
+              <h2 className="text-xl font-bold text-navy">Confirming your payment</h2>
               <p className="mt-2 text-sm text-muted-foreground">
-                {isCard
-                  ? "We're waiting for the card payment to be confirmed. This usually takes a few seconds."
-                  : `Approve the ${name} prompt on your phone and enter your PIN.`}
-                {online.data?.amountCents
-                  ? ` Amount: ${formatMoney(online.data.amountCents, online.data.currency)}${online.data.to ? ` to ${online.data.to}` : ""}.`
-                  : ""}
+                We're waiting for Pesapal to confirm it.{amount} If you got a prompt on your phone,
+                approve it with your PIN.
               </p>
-              <p className="mt-4 text-xs text-muted-foreground">Waiting for confirmation…</p>
+              {online.error ? (
+                <ErrorNote error={online.error} onRetry={() => online.refetch()} />
+              ) : (
+                <p className="mt-4 text-xs text-muted-foreground">Waiting for confirmation…</p>
+              )}
+              {checkoutUrl && (
+                <button
+                  onClick={() => window.location.assign(checkoutUrl)}
+                  className="mt-6 w-full h-14 rounded-2xl payro-gradient text-white font-semibold"
+                >
+                  I haven't paid yet
+                </button>
+              )}
               <button
                 onClick={() => nav({ to: "/home" })}
-                className="mt-6 w-full h-14 rounded-2xl border border-border bg-white font-semibold text-navy"
+                className="mt-3 w-full h-14 rounded-2xl border border-border bg-white font-semibold text-navy"
               >
                 Continue in background
               </button>
@@ -297,27 +299,15 @@ function Pay() {
                 offered={offered}
                 chosen={chosen}
                 onChoose={setRestaurantMethod}
-                phoneNumber={phoneNumber}
-                onPhone={setPhoneNumber}
                 starting={startOnline.isPending}
                 startError={startOnline.error}
-                onPay={(m) =>
+                onPay={() =>
                   startOnline.mutate(
                     {
                       participantId: debt.participant.id,
-                      method: m,
-                      phoneNumber: m === "card" ? undefined : phoneNumber,
-                      returnUrl:
-                        m === "card"
-                          ? `${window.location.origin}/pay?share=${debt.participant.id}`
-                          : undefined,
+                      returnUrl: `${window.location.origin}/pay?share=${debt.participant.id}`,
                     },
-                    {
-                      onSuccess: ({ paymentId, checkoutUrl }) => {
-                        if (checkoutUrl) window.location.assign(checkoutUrl);
-                        else setPendingPayment({ id: paymentId, method: m });
-                      },
-                    },
+                    { onSuccess: (checkoutUrl) => window.location.assign(checkoutUrl) },
                   )
                 }
                 onBack={() => nav({ to: backTo })}
@@ -421,7 +411,7 @@ function MethodRow({
   );
 }
 
-/** Paying a restaurant: methods it takes for this bill's currency, then a prompt, a card page or cash. */
+/** Paying a restaurant: online on Pesapal's page, or cash at the counter. */
 function RestaurantPay({
   debt,
   loading,
@@ -429,8 +419,6 @@ function RestaurantPay({
   offered,
   chosen,
   onChoose,
-  phoneNumber,
-  onPhone,
   starting,
   startError,
   onPay,
@@ -439,26 +427,24 @@ function RestaurantPay({
   debt: { to: string; amount: number; expense: { currency: string } };
   loading: boolean;
   error: unknown;
-  offered: PaymentProvider[];
-  chosen: PaymentProvider | null;
-  onChoose: (m: PaymentProvider) => void;
-  phoneNumber: string;
-  onPhone: (v: string) => void;
+  offered: RestaurantMethod[];
+  chosen: RestaurantMethod | null;
+  onChoose: (m: RestaurantMethod) => void;
   starting: boolean;
   startError: unknown;
-  onPay: (m: OnlineMethod) => void;
+  onPay: () => void;
   onBack: () => void;
 }) {
   if (loading) return <Loading />;
   if (error) return <ErrorNote error={error} />;
-  const onlineOnly = offered.filter((m) => m !== "cash");
-  const phone = chosen ? PHONE_HINT[chosen] : undefined;
-  const wholeOnly = chosen !== "card" && chosen !== "cash" && debt.amount % 100 !== 0;
+  const choices = ONLINE_CHOICES[debt.expense.currency] ?? "Mobile money or card";
+  // Mobile money can't take cents, and the network is chosen on Pesapal's page.
+  const wholeOnly = chosen === "online" && debt.amount % 100 !== 0;
   return (
     <>
       <div className="mt-4 rounded-2xl bg-emerald-50 border border-emerald-100 p-3 flex gap-2 text-xs text-emerald-900">
         <Info className="h-4 w-4 shrink-0 mt-0.5" />
-        {onlineOnly.length
+        {offered.includes("online")
           ? `You pay ${debt.to} directly. Your share is marked paid as soon as the payment is confirmed.`
           : `${debt.to} doesn't take payments in the app yet. Pay at the counter and they'll mark your share paid.`}
       </div>
@@ -471,30 +457,15 @@ function RestaurantPay({
             key={id}
             on={chosen === id}
             onClick={() => onChoose(id)}
-            {...restaurantMethods[id]}
+            {...(id === "online"
+              ? { name: "Pay online", sub: choices, color: "bg-emerald-600", initial: "P" }
+              : { name: "Cash", sub: "Pay at the counter", color: "bg-navy", initial: "$" })}
           />
         ))}
       </div>
-      {phone && (
-        <>
-          <label className="mt-3 block text-sm font-medium text-navy" htmlFor="pay-phone">
-            {phone.label}
-          </label>
-          <input
-            id="pay-phone"
-            type="tel"
-            value={phoneNumber}
-            onChange={(e) => onPhone(e.target.value)}
-            placeholder={phone.placeholder}
-            autoComplete="tel"
-            className="mt-2 w-full h-12 rounded-xl border border-border bg-surface px-3 text-sm font-medium outline-none focus:border-primary"
-          />
-        </>
-      )}
       {wholeOnly && (
         <p className="mt-2 text-xs text-destructive">
-          Mobile money takes whole amounts. Ask the restaurant to round this share, or pay by
-          another method.
+          Online payments take whole amounts. Ask the restaurant to round this share, or pay cash.
         </p>
       )}
       {chosen === "cash" ? (
@@ -515,16 +486,17 @@ function RestaurantPay({
           <>
             <FieldError error={startError} />
             <button
-              onClick={() => onPay(chosen as OnlineMethod)}
-              disabled={starting || wholeOnly || (Boolean(phone) && !phoneNumber.trim())}
+              onClick={onPay}
+              disabled={starting || wholeOnly}
               className="mt-6 w-full h-14 rounded-2xl payro-gradient text-white font-semibold shadow-glow active:scale-[0.99] transition disabled:opacity-60"
             >
               {starting
-                ? "Starting payment…"
-                : chosen === "card"
-                  ? `Pay ${formatMoney(debt.amount, debt.expense.currency)} by card`
-                  : `Send ${restaurantMethods[chosen].name} prompt`}
+                ? "Opening Pesapal…"
+                : `Pay ${formatMoney(debt.amount, debt.expense.currency)} online`}
             </button>
+            <p className="mt-2 text-center text-xs text-muted-foreground">
+              You choose {choices} on Pesapal's secure page, then come back here.
+            </p>
           </>
         )
       )}
@@ -537,6 +509,7 @@ const METHOD_NAME: Record<PaymentProvider, string> = {
   airtel: "Airtel Money",
   mtn: "MTN MoMo",
   card: "Card",
+  online: "Online",
   cash: "Cash",
 };
 
@@ -592,7 +565,7 @@ function PaymentReceipt({
           </p>
           <p className="mt-1 text-xs text-muted-foreground">
             {confirmedByProvider
-              ? `${METHOD_NAME[payment.method]} confirmed this payment. ${payment.to} has been notified.`
+              ? `Pesapal confirmed this payment. ${payment.to} has been notified.`
               : "Recorded by you. They've been notified."}
           </p>
         </div>

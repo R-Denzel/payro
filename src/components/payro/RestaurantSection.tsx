@@ -8,6 +8,7 @@ import {
   type RestaurantAccess,
   type RestaurantCurrency,
 } from "@/lib/restaurant-auth";
+import { usePesapalLink, useSetPesapalLink } from "@/lib/data";
 import { getSupabase } from "@/lib/supabase";
 import { formatMoney, formatTotals } from "@/lib/money";
 
@@ -88,6 +89,7 @@ export function RestaurantSection({ kind }: { kind: "settlements" | "reports" | 
           </p>
           <CurrencySetting access={access} />
           <PaymentMethodsSetting access={access} />
+          <PesapalSetting access={access} />
         </div>
       )}
       <div className="mt-6 overflow-x-auto rounded-3xl bg-white p-5">
@@ -192,8 +194,8 @@ function CurrencySetting({ access }: { access: RestaurantAccess }) {
         {!canEdit && " Only an owner or manager can change it."}
       </p>
       <p className="mt-2 text-xs leading-5 text-slate-500">
-        KES bills can be paid by M-Pesa or card, and UGX bills by MTN MoMo or Airtel Money. Cash
-        works for both.
+        KES bills can be paid by M-Pesa or card, and UGX bills by MTN MoMo, Airtel Money or card.
+        Cash works for both.
       </p>
       {note && (
         <p
@@ -207,15 +209,14 @@ function CurrencySetting({ access }: { access: RestaurantAccess }) {
   );
 }
 
-const METHOD_LABELS: Record<string, { name: string; currency: RestaurantCurrency | null }> = {
-  mpesa: { name: "M-Pesa", currency: "KES" },
-  card: { name: "Card (Visa, Mastercard)", currency: "KES" },
-  mtn: { name: "MTN MoMo", currency: "UGX" },
-  airtel: { name: "Airtel Money", currency: "UGX" },
-  cash: { name: "Cash at the counter", currency: null },
+const METHODS = ["online", "cash"] as const;
+/** What guests can choose from on Pesapal's page. */
+const ONLINE_CHOICES: Record<RestaurantCurrency, string> = {
+  KES: "M-Pesa or card",
+  UGX: "MTN MoMo, Airtel Money or card",
 };
 
-/** Which methods guests see when they settle a bill, and whether online payments are linked. */
+/** Which methods guests see when they settle a bill. */
 function PaymentMethodsSetting({ access }: { access: RestaurantAccess }) {
   const client = useQueryClient();
   const canEdit = access.role === "owner" || access.role === "manager";
@@ -224,23 +225,19 @@ function PaymentMethodsSetting({ access }: { access: RestaurantAccess }) {
     queryFn: async () => {
       const { data, error } = await getSupabase()!
         .from("restaurants")
-        .select("accepted_payment_methods,intasend_wallet_id")
+        .select("accepted_payment_methods")
         .eq("id", access.id)
         .single();
       if (error) throw error;
-      return {
-        accepted: (data.accepted_payment_methods ?? []) as string[],
-        linked: Boolean(data.intasend_wallet_id),
-      };
+      // Networks chosen before Pesapal (M-Pesa, card, MTN, Airtel) all count as online.
+      const saved = (data.accepted_payment_methods ?? []) as string[];
+      return METHODS.filter((m) =>
+        m === "cash" ? saved.includes(m) : saved.some((x) => x !== "cash"),
+      ) as string[];
     },
   });
-  const available = Object.keys(METHOD_LABELS).filter((m) => {
-    const c = METHOD_LABELS[m].currency;
-    return c === null || c === access.currency;
-  });
   const [picked, setPicked] = useState<string[] | null>(null);
-  const mine = (q.data?.accepted ?? []).filter((m) => available.includes(m));
-  const current = picked ?? (mine.length ? mine : available);
+  const current = picked ?? (q.data?.length ? q.data : [...METHODS]);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ text: string; error?: boolean } | null>(null);
 
@@ -248,11 +245,9 @@ function PaymentMethodsSetting({ access }: { access: RestaurantAccess }) {
     setBusy(true);
     setNote(null);
     try {
-      // Keep any choices for the other currency, so switching currency doesn't lose them.
-      const other = (q.data?.accepted ?? []).filter((m) => !available.includes(m));
       const { error } = await getSupabase()!
         .from("restaurants")
-        .update({ accepted_payment_methods: [...current, ...other] })
+        .update({ accepted_payment_methods: current })
         .eq("id", access.id);
       if (error) throw error;
       await client.invalidateQueries({ queryKey: ["restaurant-payment-methods", access.id] });
@@ -274,7 +269,7 @@ function PaymentMethodsSetting({ access }: { access: RestaurantAccess }) {
     <div className="mt-6 border-t border-slate-100 pt-5">
       <p className="text-sm text-slate-500">Payment methods guests can use</p>
       <div className="mt-2 grid gap-2 sm:grid-cols-2">
-        {available.map((m) => (
+        {METHODS.map((m) => (
           <label
             key={m}
             className="flex items-center gap-2 rounded-xl border px-3 py-2 text-sm has-[:disabled]:opacity-60"
@@ -287,7 +282,7 @@ function PaymentMethodsSetting({ access }: { access: RestaurantAccess }) {
                 setPicked(e.target.checked ? [...current, m] : current.filter((x) => x !== m))
               }
             />
-            {METHOD_LABELS[m].name}
+            {m === "cash" ? "Cash at the counter" : `Online: ${ONLINE_CHOICES[access.currency]}`}
           </label>
         ))}
       </div>
@@ -301,13 +296,6 @@ function PaymentMethodsSetting({ access }: { access: RestaurantAccess }) {
           {busy ? "Saving…" : "Save payment methods"}
         </button>
       )}
-      <p
-        className={`mt-2 text-xs leading-5 ${q.data!.linked ? "text-emerald-800" : "text-amber-800"}`}
-      >
-        {q.data!.linked
-          ? "Online payments are linked: money from M-Pesa, card, MTN and Airtel goes to your restaurant's Payro wallet."
-          : "Online payments aren't linked yet, so guests can only pay cash for now. Contact Payro support to link your restaurant's payout account."}
-      </p>
       {!canEdit && (
         <p className="mt-1 text-xs text-slate-500">Only an owner or manager can change these.</p>
       )}
@@ -317,6 +305,127 @@ function PaymentMethodsSetting({ access }: { access: RestaurantAccess }) {
           className={`mt-2 text-sm ${note.error ? "text-red-700" : "text-emerald-900"}`}
         >
           {note.text}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** Links the restaurant's own Pesapal account, where guests' online payments go. Owners only. */
+function PesapalSetting({ access }: { access: RestaurantAccess }) {
+  const link = usePesapalLink(access.id);
+  const update = useSetPesapalLink(access.id);
+  const [editing, setEditing] = useState(false);
+  const [consumerKey, setConsumerKey] = useState("");
+  const [consumerSecret, setConsumerSecret] = useState("");
+  const isOwner = access.role === "owner";
+  const linked = Boolean(link.data?.linked);
+
+  function close() {
+    setEditing(false);
+    setConsumerKey("");
+    setConsumerSecret("");
+  }
+
+  if (link.isLoading) return null;
+  if (link.error) return <p className="mt-6 text-sm text-red-700">{link.error.message}</p>;
+  return (
+    <div className="mt-6 border-t border-slate-100 pt-5">
+      <p className="text-sm text-slate-500">Online payments (Pesapal)</p>
+      <p className={`mt-2 text-sm leading-6 ${linked ? "text-emerald-900" : "text-amber-800"}`}>
+        {linked
+          ? `Linked to the Pesapal account with key ending ${link.data!.key_hint}. Guests' online payments go straight to it.`
+          : "Not linked yet, so guests can only pay cash. Online payments go to your restaurant's own Pesapal account."}
+      </p>
+      {!isOwner && (
+        <p className="mt-1 text-xs text-slate-500">Only the owner can link or change Pesapal.</p>
+      )}
+      {isOwner && !editing && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              update.reset();
+              setEditing(true);
+            }}
+            disabled={update.isPending}
+            className="h-10 rounded-xl bg-emerald-800 px-4 text-sm font-semibold text-white disabled:opacity-50"
+          >
+            {linked ? "Change account" : "Link Pesapal"}
+          </button>
+          {linked && (
+            <button
+              type="button"
+              onClick={() => {
+                if (window.confirm("Unlink Pesapal? Guests will only be able to pay cash."))
+                  update.mutate(null);
+              }}
+              disabled={update.isPending}
+              className="h-10 rounded-xl border px-4 text-sm font-semibold text-slate-700 disabled:opacity-50"
+            >
+              Unlink
+            </button>
+          )}
+        </div>
+      )}
+      {isOwner && editing && (
+        <form
+          className="mt-3 grid gap-3"
+          autoComplete="off"
+          onSubmit={(e) => {
+            e.preventDefault();
+            update.mutate({ consumerKey, consumerSecret }, { onSuccess: close });
+          }}
+        >
+          <p className="text-xs leading-5 text-slate-500">
+            Open a Pesapal business account for your restaurant at pesapal.com. Pesapal emails you a
+            consumer key and a consumer secret. Payro checks them with Pesapal and stores the secret
+            encrypted.
+          </p>
+          <label className="text-sm">
+            Consumer key
+            <input
+              value={consumerKey}
+              onChange={(e) => setConsumerKey(e.target.value)}
+              autoComplete="off"
+              spellCheck={false}
+              required
+              className="mt-1 h-10 w-full rounded-xl border px-3 text-sm"
+            />
+          </label>
+          <label className="text-sm">
+            Consumer secret
+            <input
+              type="password"
+              value={consumerSecret}
+              onChange={(e) => setConsumerSecret(e.target.value)}
+              autoComplete="new-password"
+              required
+              className="mt-1 h-10 w-full rounded-xl border px-3 text-sm"
+            />
+          </label>
+          <div className="flex gap-2">
+            <button
+              type="submit"
+              disabled={update.isPending || !consumerKey.trim() || !consumerSecret.trim()}
+              className="h-10 rounded-xl bg-emerald-800 px-4 text-sm font-semibold text-white disabled:opacity-50"
+            >
+              {update.isPending ? "Checking with Pesapal…" : "Save"}
+            </button>
+            <button
+              type="button"
+              onClick={close}
+              disabled={update.isPending}
+              className="h-10 rounded-xl border px-4 text-sm font-semibold text-slate-700 disabled:opacity-50"
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+      {update.error && (
+        <p role="alert" className="mt-2 text-sm text-red-700">
+          {update.error.message}
         </p>
       )}
     </div>
