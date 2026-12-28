@@ -224,6 +224,9 @@ Deno.serve(async (req) => {
   if (insertError || !payment) {
     if (insertError?.code === "23505")
       return json({ error: "Your payment page is already opening. Try again in a minute." }, 409);
+    // Raised by the database when a bill is split by items and some aren't claimed yet.
+    if (insertError?.message.includes("Every receipt item must be claimed"))
+      return json({ error: "Every item on the bill has to be claimed before anyone pays." }, 409);
     return json({ error: "Could not start the payment. Please try again." }, 500);
   }
 
