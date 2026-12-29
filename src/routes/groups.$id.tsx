@@ -1,4 +1,6 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { PhoneInput } from "@/components/payro/PhoneInput";
+import { DEFAULT_COUNTRY, toInternational } from "@/lib/phone";
 import { useState } from "react";
 import { MobileFrame, TopBar } from "@/components/payro/Frame";
 import { Avatar, EmptyState, ErrorNote, FieldError, Loading } from "@/components/payro/States";
@@ -423,10 +425,12 @@ function GroupDetail() {
 
 function AddMember({ groupId, onDone }: { groupId: string; onDone: () => void }) {
   const [phone, setPhone] = useState("");
+  const [country, setCountry] = useState(DEFAULT_COUNTRY);
   const add = useAddMember();
   const submit = () =>
+    phone.trim() &&
     add.mutate(
-      { groupId, phone },
+      { groupId, phone: toInternational(country, phone) ?? phone },
       {
         onSuccess: () => {
           setPhone("");
@@ -440,18 +444,15 @@ function AddMember({ groupId, onDone }: { groupId: string; onDone: () => void })
         Enter the phone number they signed up to Payro with.
       </p>
       <div className="mt-2 flex gap-2">
-        <div className="flex-1 flex items-center rounded-xl border border-border bg-surface h-11 px-3 gap-2">
-          <span className="text-sm font-semibold text-muted-foreground">+254</span>
-          <input
-            autoFocus
-            value={phone}
-            onChange={(e) => setPhone(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && submit()}
-            inputMode="tel"
-            placeholder="712 345 678"
-            className="flex-1 bg-transparent outline-none text-sm font-medium"
-          />
-        </div>
+        <PhoneInput
+          autoFocus
+          compact
+          country={country}
+          onCountryChange={setCountry}
+          value={phone}
+          onChange={setPhone}
+          onEnter={submit}
+        />
         <button
           onClick={submit}
           disabled={!phone.trim() || add.isPending}

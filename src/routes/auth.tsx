@@ -1,7 +1,9 @@
 import { createFileRoute, Link, redirect, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { MobileFrame, PayroLogo } from "@/components/payro/Frame";
+import { PhoneInput } from "@/components/payro/PhoneInput";
 import { getPendingSessionInvite, getStoredSession, setPendingPhone } from "@/lib/auth-store";
+import { DEFAULT_COUNTRY, toInternational } from "@/lib/phone";
 import { sendOtp, signInWithGoogle } from "@/lib/supabase-auth";
 
 export const Route = createFileRoute("/auth")({
@@ -20,16 +22,20 @@ export const Route = createFileRoute("/auth")({
 });
 
 function Auth() {
+  const [country, setCountry] = useState(DEFAULT_COUNTRY);
   const [phone, setPhone] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const nav = useNavigate();
   const handleContinue = async () => {
-    if (phone.replace(/\D/g, "").length < 9) {
-      setError("Enter your phone number");
+    if (sending) return;
+    const normalized = toInternational(country, phone);
+    if (!normalized) {
+      setError(
+        phone.trim() ? "Check your phone number and country code" : "Enter your phone number",
+      );
       return;
     }
-    const normalized = `+254${phone.replace(/\D/g, "").replace(/^0/, "")}`;
     setSending(true);
     setError(null);
     try {
@@ -63,21 +69,20 @@ function Auth() {
         </div>
 
         <div className="mt-8">
-          <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+          <label
+            htmlFor="phone"
+            className="text-xs font-semibold text-muted-foreground uppercase tracking-wider"
+          >
             Phone Number
           </label>
-          <div className="mt-2 flex items-center rounded-2xl border border-border bg-surface h-14 px-4 gap-3 focus-within:border-primary focus-within:ring-4 focus-within:ring-primary/10">
-            <div className="flex items-center gap-2 pr-3 border-r border-border">
-              <span className="text-xl">🇰🇪</span>
-              <span className="text-sm font-semibold">+254</span>
-            </div>
-            <input
+          <div className="mt-2 flex">
+            <PhoneInput
+              id="phone"
+              country={country}
+              onCountryChange={setCountry}
               value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              placeholder="712 345 678"
-              inputMode="tel"
-              autoComplete="tel-national"
-              className="flex-1 bg-transparent outline-none text-[15px] font-medium placeholder:text-muted-foreground/60"
+              onChange={setPhone}
+              onEnter={handleContinue}
             />
           </div>
         </div>
