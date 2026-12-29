@@ -419,3 +419,14 @@ verify_jwt = true
 
 [functions.payhero-callback]
 verify_jwt = false
+
+# The gateway check only knows the legacy JWT secret, but this project signs users in with a newer
+# key. Both functions check the user's sign-in themselves.
+[functions.pesapal-pay]
+verify_jwt = false
+
+[functions.pesapal-connect]
+verify_jwt = false
+
+[functions.pesapal-ipn]
+verify_jwt = false

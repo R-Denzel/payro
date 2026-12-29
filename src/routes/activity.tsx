@@ -38,6 +38,7 @@ const PROVIDER_LABEL = {
   airtel: "Airtel",
   mtn: "MTN MoMo",
   card: "Card",
+  online: "Online",
   cash: "Cash",
 };
 
