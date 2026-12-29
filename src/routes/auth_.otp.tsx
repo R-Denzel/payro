@@ -84,7 +84,7 @@ function Otp() {
         <p className="mt-2 text-muted-foreground">
           We sent a 6-digit code to{" "}
           <span className="font-semibold text-navy">
-            {pendingPhone.replace(/(\d{3})(\d{3})(\d{3})$/, " $1 $2 $3")}
+            +{pendingPhone.replace(/(\d{3})(\d{3})(\d{3})$/, " $1 $2 $3")}
           </span>
         </p>
 

@@ -16,12 +16,29 @@ function toE164(phone: string): string {
   return `+${normalizePhone(phone)}`;
 }
 
+// SMS provider errors carry account details, so log them and show something a customer can act on.
+export function friendlyOtpError(error: { message: string; code?: string }): Error {
+  if (error.code === "over_sms_send_rate_limit" || error.code === "over_request_rate_limit")
+    return new Error("Too many codes requested. Wait a minute, then try again.");
+  if (
+    error.code === "sms_send_failed" ||
+    error.code === "phone_provider_disabled" ||
+    /sending .*(otp|sms|message)|provider/i.test(error.message)
+  ) {
+    console.error("Could not send sign-in code:", error.message);
+    return new Error(
+      "We couldn't send a code to this number right now. Try again later or continue with Google.",
+    );
+  }
+  return new Error(error.message);
+}
+
 export async function sendOtp(phone: string): Promise<void> {
   const supabase = getSupabase();
   if (!supabase) return; // mock mode: any 6 digits are accepted
 
   const { error } = await supabase.auth.signInWithOtp({ phone: toE164(phone) });
-  if (error) throw error;
+  if (error) throw friendlyOtpError(error);
 }
 
 export async function verifyOtp(code: string): Promise<AuthSession> {
